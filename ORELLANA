@@ -1,0 +1,617 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""
+Toga app: UTM -> Shapefile + Excel + KML (EPSG:32718)
+Adaptación del script Tkinter a Toga (BeeWare).
+Guarda:
+ - puntos.shp
+ - poligono.shp
+ - coordenadas.xlsx
+ - puntos.kml
+ - poligono.kml
+"""
+
+import os
+import traceback
+import unicodedata
+from datetime import datetime
+from typing import Optional, Tuple
+
+import toga
+from toga.style import Pack
+from toga.style.pack import ROW, COLUMN
+
+import pandas as pd
+
+# geoespacial (opcional)
+try:
+    import geopandas as gpd
+    from shapely.geometry import Polygon
+    GEOPANDAS_AVAILABLE = True
+except Exception:
+    gpd = None
+    Polygon = None
+    GEOPANDAS_AVAILABLE = False
+
+# fallback pyshp
+try:
+    import shapefile  # pyshp
+    PYSHp_AVAILABLE = True
+except Exception:
+    shapefile = None
+    PYSHp_AVAILABLE = False
+
+# KML fallback
+try:
+    import simplekml
+    SIMPLEKML_AVAILABLE = True
+except Exception:
+    simplekml = None
+    SIMPLEKML_AVAILABLE = False
+
+# pyproj optional for transform
+try:
+    from pyproj import Transformer
+    TRANSFORMER = Transformer.from_crs(32718, 4326, always_xy=True)
+    PYPROJ_AVAILABLE = True
+except Exception:
+    TRANSFORMER = None
+    PYPROJ_AVAILABLE = False
+
+# Defaults
+OUTPUT_DIR_DEFAULT = os.path.join(os.path.expanduser("~"), "UTM_exports")
+os.makedirs(OUTPUT_DIR_DEFAULT, exist_ok=True)
+LOG_FILENAME = "export_error.log"
+
+
+# -------------------------
+# Utilities
+# -------------------------
+def log_traceback(outdir: str = OUTPUT_DIR_DEFAULT, prefix: str = LOG_FILENAME) -> str:
+    os.makedirs(outdir, exist_ok=True)
+    path = os.path.join(outdir, prefix)
+    try:
+        with open(path, "a", encoding="utf-8", errors="replace") as f:
+            f.write("\n\n--- TRACEBACK ---\n")
+            f.write(traceback.format_exc())
+        return path
+    except Exception:
+        return path
+
+
+def limpiar_texto_preservando_tildes(texto) -> str:
+    """Normaliza texto y elimina caracteres de control problemáticos, conserva tildes/ñ."""
+    if texto is None:
+        return ""
+    if isinstance(texto, (bytes, bytearray)):
+        try:
+            texto = texto.decode("utf-8", errors="replace")
+        except Exception:
+            texto = texto.decode("latin-1", errors="replace")
+    texto = str(texto)
+    texto = unicodedata.normalize("NFC", texto)
+    cleaned = "".join(ch for ch in texto if (ch >= " " or ch in "\t\n\r"))
+    return cleaned.replace("\x00", "")
+
+
+def validar_numero(valor) -> Tuple[bool, Optional[float]]:
+    try:
+        if isinstance(valor, str):
+            valor = valor.strip()
+        v = float(valor)
+        return True, v
+    except Exception:
+        return False, None
+
+
+def safe_save_excel(df: pd.DataFrame, path_xlsx: str, outdir_for_logs: str = OUTPUT_DIR_DEFAULT) -> Tuple[str, str]:
+    """Trata de guardar excel con openpyxl, xlsxwriter, o CSV como fallback."""
+    try:
+        import openpyxl  # noqa
+        df.to_excel(path_xlsx, index=False, engine="openpyxl")
+        return path_xlsx, "openpyxl"
+    except Exception:
+        try:
+            with open(os.path.join(outdir_for_logs, LOG_FILENAME), "a", encoding="utf-8", errors="replace") as f:
+                f.write("\n\n--- openpyxl error ---\n")
+                f.write(traceback.format_exc())
+        except Exception:
+            pass
+    try:
+        import xlsxwriter  # noqa
+        df.to_excel(path_xlsx, index=False, engine="xlsxwriter")
+        return path_xlsx, "xlsxwriter"
+    except Exception:
+        try:
+            with open(os.path.join(outdir_for_logs, LOG_FILENAME), "a", encoding="utf-8", errors="replace") as f:
+                f.write("\n\n--- xlsxwriter error ---\n")
+                f.write(traceback.format_exc())
+        except Exception:
+            pass
+    # CSV fallback
+    try:
+        csv_path = path_xlsx if path_xlsx.lower().endswith(".csv") else path_xlsx.replace(".xlsx", ".csv")
+        df.to_csv(csv_path, index=False)
+        return csv_path, "csv"
+    except Exception:
+        log_traceback(outdir_for_logs)
+        raise RuntimeError("No fue posible guardar .xlsx ni .csv. Revisa el log.")
+
+
+def safe_save_shapefile_gpd(gdf: 'gpd.GeoDataFrame', base_path: str, outdir: str) -> str:
+    """Guardar usando geopandas (si está). base_path no incluye extensión (ej: 'puntos_2023')."""
+    os.makedirs(outdir, exist_ok=True)
+    shp_path = os.path.join(outdir, base_path + ".shp")
+    try:
+        gdf.to_file(shp_path, driver="ESRI Shapefile", encoding="UTF-8")
+        return shp_path
+    except Exception:
+        log_traceback(outdir)
+    try:
+        gdf.to_file(shp_path, driver="ESRI Shapefile", encoding="ISO-8859-1")
+        return shp_path
+    except Exception:
+        # intentar sanitizar strings
+        try:
+            gdf2 = gdf.copy()
+            for col in gdf2.columns:
+                if gdf2[col].dtype == object:
+                    gdf2[col] = gdf2[col].astype(str).apply(lambda s: limpiar_texto_preservando_tildes(s).encode("latin-1", errors="replace").decode("latin-1", errors="replace"))
+            gdf2.to_file(shp_path, driver="ESRI Shapefile", encoding="ISO-8859-1")
+            return shp_path
+        except Exception:
+            log_traceback(outdir)
+            raise RuntimeError("No fue posible escribir shapefile con geopandas. Revisa el log.")
+
+
+def safe_save_shapefile_pyshp(rows: list, fields: list, base_path: str, outdir: str) -> str:
+    """
+    Guarda shapefile con pyshp.
+    rows: lista de tuplas (x,y,attr1,attr2,...)
+    fields: lista de (name, type, size) para writer.field
+    base_path: sin extensión
+    """
+    os.makedirs(outdir, exist_ok=True)
+    shp_base = os.path.join(outdir, base_path)
+    try:
+        w = shapefile.Writer(shp_base, shapeType=shapefile.POINT)
+        for (name, ftype, size) in fields:
+            # ftype 'C' para caracteres, 'N' numero
+            if ftype.upper() == 'C':
+                w.field(name, "C", size=size)
+            else:
+                w.field(name, "N")
+        for r in rows:
+            x, y = r[0], r[1]
+            attrs = r[2:]
+            w.point(x, y)
+            w.record(*[("" if v is None else v) for v in attrs])
+        w.close()
+        return shp_base + ".shp"
+    except Exception:
+        log_traceback(outdir)
+        raise RuntimeError("Error al escribir shapefile (pyshp). Revisa el log.")
+
+
+def export_kmls_via_simplekml(rows: list, poly_coords: Optional[list], base_name: str, outdir: str) -> Tuple[Optional[str], Optional[str]]:
+    """Crea puntos.kml y poligono.kml con simplekml (necesita TRANSFORMER para convertir UTM->WGS84)."""
+    os.makedirs(outdir, exist_ok=True)
+    points_kml = os.path.join(outdir, f"{base_name}_puntos.kml")
+    poly_kml = os.path.join(outdir, f"{base_name}_poligono.kml") if poly_coords else None
+
+    if not SIMPLEKML_AVAILABLE:
+        raise RuntimeError("simplekml no está instalado, no es posible generar KML (fallback).")
+
+    if not PYPROJ_AVAILABLE:
+        raise RuntimeError("pyproj no disponible: no se puede convertir UTM->WGS84 para KML.")
+
+    kml = simplekml.Kml()
+    for (x, y, vert, tit, obs) in rows:
+        lon, lat = TRANSFORMER.transform(x, y)
+        p = kml.newpoint(name=str(vert), coords=[(lon, lat)])
+        desc = "\n".join([str(tit), str(obs)]).strip()
+        if desc:
+            p.description = desc
+    kml.save(points_kml)
+
+    if poly_coords and len(poly_coords) >= 3:
+        # poly_coords are UTM xy tuples; convert to lon/lat
+        coords_lonlat = [TRANSFORMER.transform(x, y) for (x, y) in poly_coords]
+        kml_poly = simplekml.Kml()
+        kml_poly.newpolygon(name="Polígono", outerboundaryis=coords_lonlat)
+        kml_poly.save(poly_kml)
+    return points_kml, poly_kml
+
+
+# -------------------------
+# Toga Application
+# -------------------------
+class UTMApp(toga.App):
+    def startup(self):
+        # state: rows list of tuples (Este, Norte, Vertice, Titular, Observaciones)
+        self.rows = []
+
+        # outdir
+        self.outdir = OUTPUT_DIR_DEFAULT
+
+        # main window
+        self.main_window = toga.MainWindow(title=self.name)
+        main_box = toga.Box(style=Pack(direction=COLUMN, padding=8))
+
+        # Input row
+        input_row = toga.Box(style=Pack(direction=ROW, padding_bottom=6))
+        self.input_x = toga.TextInput(placeholder="Este (X)", style=Pack(width=120))
+        self.input_y = toga.TextInput(placeholder="Norte (Y)", style=Pack(width=120))
+        self.input_vert = toga.TextInput(placeholder="N° Vértice", style=Pack(width=120))
+        self.input_tit = toga.TextInput(placeholder="Nombre o Titular", style=Pack(flex=1))
+        self.input_obs = toga.TextInput(placeholder="Observaciones", style=Pack(flex=1))
+
+        input_row.add(self.input_x)
+        input_row.add(self.input_y)
+        input_row.add(self.input_vert)
+        input_row.add(self.input_tit)
+        input_row.add(self.input_obs)
+
+        # Buttons row
+        btn_row = toga.Box(style=Pack(direction=ROW, padding_bottom=6))
+        btn_add = toga.Button("Agregar Punto", on_press=self.on_add)
+        btn_edit = toga.Button("Editar seleccionado", on_press=self.on_edit_selected)
+        btn_delete = toga.Button("Eliminar seleccionado", on_press=self.on_delete_selected)
+        btn_paste = toga.Button("Pegar (portapapeles)", on_press=self.on_paste)
+        btn_row.add(btn_add); btn_row.add(btn_edit); btn_row.add(btn_delete); btn_row.add(btn_paste)
+
+        # Table
+        headings = ["Este", "Norte", "Vertice", "Titular", "Observaciones"]
+        self.table = toga.Table(headings=headings, data=[], style=Pack(flex=1, padding_top=6))
+
+        # Bottom row: export / clear / outdir / log
+        bottom_row = toga.Box(style=Pack(direction=ROW, padding_top=6))
+        btn_convert = toga.Button("Convertir Shapefiles", on_press=self.on_convert_shapefiles)
+        btn_export = toga.Button("Exportar (SHP + XLSX + KML)", on_press=self.on_export_all)
+        btn_clear = toga.Button("Borrar todo", on_press=self.on_clear_all)
+        btn_select_out = toga.Button("Cambiar carpeta salida", on_press=self.on_change_outdir)
+        btn_open_log = toga.Button("Abrir log", on_press=self.on_open_log)
+        self.label_outdir = toga.Label(self.outdir, style=Pack(flex=1))
+
+        bottom_row.add(btn_convert); bottom_row.add(btn_export); bottom_row.add(btn_clear); bottom_row.add(btn_select_out); bottom_row.add(btn_open_log); bottom_row.add(self.label_outdir)
+
+        main_box.add(input_row)
+        main_box.add(btn_row)
+        main_box.add(self.table)
+        main_box.add(bottom_row)
+
+        self.main_window.content = main_box
+        self.main_window.show()
+
+    # -------------------------
+    # Table helpers
+    # -------------------------
+    def refresh_table(self):
+        self.table.data.clear()
+        for row in self.rows:
+            self.table.data.append(tuple(row))
+
+    # -------------------------
+    # Actions: add/edit/delete/paste
+    # -------------------------
+    def on_add(self, widget):
+        x_raw = self.input_x.value or ""
+        y_raw = self.input_y.value or ""
+        vert_raw = self.input_vert.value or ""
+        tit_raw = self.input_tit.value or ""
+        obs_raw = self.input_obs.value or ""
+
+        okx, x = validar_numero(x_raw)
+        oky, y = validar_numero(y_raw)
+        if not okx or not oky:
+            self.main_window.info_dialog("Validación", "Este (X) y Norte (Y) deben ser números válidos.")
+            return
+
+        vert = limpiar_texto_preservando_tildes(vert_raw) or f"P{len(self.rows) + 1}"
+        tit = limpiar_texto_preservando_tildes(tit_raw)
+        obs = limpiar_texto_preservando_tildes(obs_raw)
+
+        self.rows.append((x, y, vert, tit, obs))
+        self.refresh_table()
+        # clear inputs
+        self.input_x.value = ""; self.input_y.value = ""; self.input_vert.value = ""; self.input_tit.value = ""; self.input_obs.value = ""
+        self.main_window.info_dialog("Agregado", f"Punto agregado. Total: {len(self.rows)}")
+
+    def on_edit_selected(self, widget):
+        sel = self.table.selection
+        if not sel:
+            self.main_window.info_dialog("Editar", "Selecciona una fila para editar.")
+            return
+        # take first selected
+        row = sel[0]
+        # row is a tuple (Este, Norte, Vertice, Titular, Observaciones)
+        dlg = EditDialog(self, row, on_save=self._on_edit_save)
+        dlg.show()
+
+    def _on_edit_save(self, original_row, new_row):
+        # find first index of original_row in self.rows
+        try:
+            idx = self.rows.index(tuple(original_row))
+        except ValueError:
+            # fallback: nothing
+            self.main_window.info_dialog("Editar", "No se encontró la fila original (posible conflicto).")
+            return
+        # validate numbers
+        okx, x = validar_numero(new_row[0])
+        oky, y = validar_numero(new_row[1])
+        if not okx or not oky:
+            self.main_window.info_dialog("Validación", "Este y Norte deben ser números válidos.")
+            return
+        # sanitize texts
+        vert = limpiar_texto_preservando_tildes(new_row[2])
+        tit = limpiar_texto_preservando_tildes(new_row[3])
+        obs = limpiar_texto_preservando_tildes(new_row[4])
+        self.rows[idx] = (float(x), float(y), vert, tit, obs)
+        self.refresh_table()
+        self.main_window.info_dialog("Editar", "Fila actualizada.")
+
+    def on_delete_selected(self, widget):
+        sel = self.table.selection
+        if not sel:
+            self.main_window.info_dialog("Eliminar", "Selecciona fila(s) para eliminar.")
+            return
+        count = 0
+        for r in list(sel):
+            try:
+                self.rows.remove(tuple(r))
+                count += 1
+            except ValueError:
+                pass
+        self.refresh_table()
+        self.main_window.info_dialog("Eliminar", f"{count} filas eliminadas.")
+
+    def on_paste(self, widget):
+        # Toga does not guarantee a clipboard API on all platforms; use platform clipboard if available
+        try:
+            text = self.main_window.get_clipboard()
+        except Exception:
+            try:
+                # fallback to empty
+                text = ""
+            except Exception:
+                text = ""
+        if not text:
+            self.main_window.info_dialog("Pegar", "No hay texto en portapapeles o no es accesible.")
+            return
+        rows = [r for r in text.splitlines() if r.strip()]
+        added = 0
+        for r in rows:
+            cols = r.split("\t")
+            try:
+                if len(cols) >= 5:
+                    x_raw, y_raw, vert_raw, tit_raw, obs_raw = cols[:5]
+                elif len(cols) == 4:
+                    x_raw, y_raw, vert_raw, tit_raw = cols; obs_raw = ""
+                elif len(cols) == 3:
+                    x_raw, y_raw, vert_raw = cols; tit_raw = ""; obs_raw = ""
+                elif len(cols) == 2:
+                    x_raw, y_raw = cols; vert_raw = f"P{len(self.rows) + 1}"; tit_raw = ""; obs_raw = ""
+                else:
+                    continue
+                okx, x = validar_numero(x_raw); oky, y = validar_numero(y_raw)
+                if not okx or not oky:
+                    continue
+                vert = limpiar_texto_preservando_tildes(vert_raw) or f"P{len(self.rows) + 1}"
+                tit = limpiar_texto_preservando_tildes(tit_raw)
+                obs = limpiar_texto_preservando_tildes(obs_raw)
+                self.rows.append((x, y, vert, tit, obs))
+                added += 1
+            except Exception:
+                continue
+        self.refresh_table()
+        self.main_window.info_dialog("Pegar", f"Pegar completado. Filas añadidas: {added}")
+
+    def on_clear_all(self, widget):
+        if not self.rows:
+            return
+        ok = self.main_window.confirm_dialog("Borrar todo", "¿Borrar todos los datos? Esta acción no se puede deshacer.")
+        if ok:
+            self.rows.clear()
+            self.refresh_table()
+
+    def on_change_outdir(self, widget):
+        # Toga does not have a uniform cross-platform folder picker in all backends;
+        # ask user to type path (simple and portable).
+        path = self.main_window.question_dialog("Carpeta salida", "Introduce la ruta de la carpeta de salida (o deja vacío para usar la predeterminada):")
+        if path:
+            self.outdir = path
+            os.makedirs(self.outdir, exist_ok=True)
+            self.label_outdir.text = self.outdir
+
+    def on_open_log(self, widget):
+        log_path = os.path.join(self.outdir, LOG_FILENAME)
+        if not os.path.exists(log_path):
+            self.main_window.info_dialog("Log", "No existe archivo de log en la carpeta de salida.")
+            return
+        # intentar abrir con navegador (file://)
+        try:
+            import webbrowser
+            webbrowser.open(f"file://{os.path.abspath(log_path)}")
+        except Exception:
+            self.main_window.info_dialog("Log", f"Log disponible en: {log_path}")
+
+    # -------------------------
+    # Export / Convert
+    # -------------------------
+    def _prepare_data(self):
+        """Devuelve rows (limpios) y polygon coords si corresponde."""
+        if not self.rows:
+            raise RuntimeError("No hay datos para exportar.")
+        cleaned = []
+        coords_only = []
+        for (x, y, vert, tit, obs) in self.rows:
+            vert_c = limpiar_texto_preservando_tildes(vert)
+            tit_c = limpiar_texto_preservando_tildes(tit)
+            obs_c = limpiar_texto_preservando_tildes(obs)
+            cleaned.append((float(x), float(y), vert_c, tit_c, obs_c))
+            coords_only.append((float(x), float(y)))
+        poly_coords = None
+        if len(coords_only) >= 3:
+            poly_coords = coords_only[:]
+            if poly_coords[0] != poly_coords[-1]:
+                poly_coords.append(poly_coords[0])
+        return cleaned, poly_coords
+
+    def on_convert_shapefiles(self, widget):
+        try:
+            cleaned_rows, poly_coords = self._prepare_data()
+            ts = datetime.now().strftime("%Y%m%d_%H%M%S")
+            base_name = f"export_{ts}"
+            outdir = self.outdir
+            # Try geopandas first
+            if GEOPANDAS_AVAILABLE:
+                df = pd.DataFrame(cleaned_rows, columns=["Este", "Norte", "Vertice", "Titular", "Observaciones"])
+                gdf = gpd.GeoDataFrame(df, geometry=gpd.points_from_xy(df["Este"], df["Norte"]), crs="EPSG:32718")
+                pts_path = safe_save_shapefile_gpd(gdf, base_name + "_puntos", outdir)
+                poly_path = None
+                if poly_coords:
+                    poly = Polygon(poly_coords)
+                    gdf_poly = gpd.GeoDataFrame({"id": [1]}, geometry=[poly], crs="EPSG:32718")
+                    poly_path = safe_save_shapefile_gpd(gdf_poly, base_name + "_poligono", outdir)
+            else:
+                # fallback to pyshp for points and polygon
+                if not PYSHp_AVAILABLE:
+                    raise RuntimeError("Ni geopandas ni pyshp están disponibles para crear shapefiles.")
+                # points
+                fields = [("Vertice", "C", 50), ("Titular", "C", 100), ("Observ", "C", 200)]
+                pts_path = safe_save_shapefile_pyshp(cleaned_rows, fields, base_name + "_puntos", outdir)
+                poly_path = None
+                if poly_coords and len(poly_coords) >= 3:
+                    # write polygon with pyshp
+                    shp_poly_base = os.path.join(outdir, base_name + "_poligono")
+                    w = shapefile.Writer(shp_poly_base, shapeType=shapefile.POLYGON)
+                    w.field("id", "N")
+                    w.poly([poly_coords])
+                    w.record(1)
+                    w.close()
+                    poly_path = shp_poly_base + ".shp"
+            self.main_window.info_dialog("Shapefiles", f"Shapefiles guardados en:\n{outdir}\nPuntos: {pts_path}\nPolígono: {poly_path or 'No creado'}")
+        except Exception as e:
+            log_traceback(self.outdir)
+            self.main_window.info_dialog("Error Shapefiles", f"Ocurrió un error: {e}\nRevisa el log.")
+            return
+
+    def on_export_all(self, widget):
+        try:
+            cleaned_rows, poly_coords = self._prepare_data()
+            ts = datetime.now().strftime("%Y%m%d_%H%M%S")
+            base_name = f"export_{ts}"
+            outdir = self.outdir
+            os.makedirs(outdir, exist_ok=True)
+
+            # 1) Shapefiles (reuse convert logic)
+            pts_path = None; poly_path = None
+            if GEOPANDAS_AVAILABLE:
+                df = pd.DataFrame(cleaned_rows, columns=["Este", "Norte", "Vertice", "Titular", "Observaciones"])
+                gdf = gpd.GeoDataFrame(df, geometry=gpd.points_from_xy(df["Este"], df["Norte"]), crs="EPSG:32718")
+                pts_path = safe_save_shapefile_gpd(gdf, base_name + "_puntos", outdir)
+                if poly_coords:
+                    poly = Polygon(poly_coords)
+                    gdf_poly = gpd.GeoDataFrame({"id": [1]}, geometry=[poly], crs="EPSG:32718")
+                    poly_path = safe_save_shapefile_gpd(gdf_poly, base_name + "_poligono", outdir)
+            else:
+                if not PYSHp_AVAILABLE:
+                    raise RuntimeError("Ni geopandas ni pyshp estan disponibles para crear shapefiles.")
+                fields = [("Vertice", "C", 50), ("Titular", "C", 100), ("Observ", "C", 200)]
+                pts_path = safe_save_shapefile_pyshp(cleaned_rows, fields, base_name + "_puntos", outdir)
+                if poly_coords and len(poly_coords) >= 3:
+                    shp_poly_base = os.path.join(outdir, base_name + "_poligono")
+                    w = shapefile.Writer(shp_poly_base, shapeType=shapefile.POLYGON)
+                    w.field("id", "N")
+                    w.poly([poly_coords]); w.record(1); w.close()
+                    poly_path = shp_poly_base + ".shp"
+
+            # 2) Excel
+            df_export = pd.DataFrame(cleaned_rows, columns=["Este", "Norte", "Vertice", "Titular", "Observaciones"])
+            excel_path = os.path.join(outdir, f"{base_name}_coordenadas.xlsx")
+            ruta_excel, fmt = safe_save_excel(df_export, excel_path, outdir_for_logs=outdir)
+
+            # 3) KMLs (try geopandas KML driver; if fails, try simplekml)
+            kml_pts = None; kml_poly = None
+            try:
+                if GEOPANDAS_AVAILABLE:
+                    # write kml using geopandas driver if possible
+                    gdf = gpd.GeoDataFrame(df_export, geometry=gpd.points_from_xy(df_export["Este"], df_export["Norte"]), crs="EPSG:32718")
+                    kml_pts = os.path.join(outdir, f"{base_name}_puntos.kml")
+                    gdf.to_file(kml_pts, driver="KML")
+                    if poly_coords and len(poly_coords) >= 3:
+                        poly = Polygon(poly_coords)
+                        gdf_poly = gpd.GeoDataFrame({"id": [1]}, geometry=[poly], crs="EPSG:32718")
+                        kml_poly = os.path.join(outdir, f"{base_name}_poligono.kml")
+                        gdf_poly.to_file(kml_poly, driver="KML")
+                else:
+                    # fallback to simplekml (requires pyproj)
+                    if SIMPLEKML_AVAILABLE and PYPROJ_AVAILABLE:
+                        kml_pts, kml_poly = export_kmls_via_simplekml(cleaned_rows, poly_coords, base_name, outdir)
+                    else:
+                        # cannot produce KML; log and continue
+                        with open(os.path.join(outdir, LOG_FILENAME), "a", encoding="utf-8", errors="replace") as f:
+                            f.write("\n\n--- KML SKIPPED ---\n")
+                            f.write("No hay soporte para KML (necesita geopandas driver KML o simplekml+pyproj)\n")
+                        kml_pts, kml_poly = None, None
+            except Exception:
+                # log and continue
+                log_traceback(outdir)
+                kml_pts, kml_poly = None, None
+
+            # final message
+            msg = f"Export completo en: {outdir}\n\nShapefiles:\n - Puntos: {pts_path}\n - Polígono: {poly_path or 'No creado'}\n\nExcel: {ruta_excel} ({fmt})\n\nKML Puntos: {kml_pts or 'No creado'}\nKML Polígono: {kml_poly or 'No creado'}"
+            self.main_window.info_dialog("Exportación completa", msg)
+        except Exception as e:
+            log_traceback(self.outdir)
+            self.main_window.info_dialog("Error exportación", f"Ocurrió un error: {e}\nRevisa el log.")
+
+# -------------------------
+# Small edit dialog for selected row
+# -------------------------
+class EditDialog(toga.Window):
+    def __init__(self, app: UTMApp, row, on_save):
+        super().__init__(title="Editar fila")
+        self.parent_app = app
+        self.original_row = row
+        self.on_save = on_save
+
+        box = toga.Box(style=Pack(direction=COLUMN, padding=8))
+
+        # fields
+        self.e_x = toga.TextInput(value=str(row[0]), style=Pack(width=200))
+        self.e_y = toga.TextInput(value=str(row[1]), style=Pack(width=200))
+        self.e_vert = toga.TextInput(value=str(row[2]), style=Pack(width=200))
+        self.e_tit = toga.TextInput(value=str(row[3]), style=Pack(width=300))
+        self.e_obs = toga.TextInput(value=str(row[4]), style=Pack(width=300))
+
+        box.add(toga.Label("Este (X)")); box.add(self.e_x)
+        box.add(toga.Label("Norte (Y)")); box.add(self.e_y)
+        box.add(toga.Label("N° de Vértice")); box.add(self.e_vert)
+        box.add(toga.Label("Nombre o Titular")); box.add(self.e_tit)
+        box.add(toga.Label("Observaciones")); box.add(self.e_obs)
+
+        btns = toga.Box(style=Pack(direction=ROW, padding_top=6))
+        btn_ok = toga.Button("Guardar", on_press=self._on_ok)
+        btn_cancel = toga.Button("Cancelar", on_press=self.close)
+        btns.add(btn_ok); btns.add(btn_cancel)
+        box.add(btns)
+
+        self.content = box
+
+    def _on_ok(self, widget):
+        new_row = (self.e_x.value, self.e_y.value, self.e_vert.value, self.e_tit.value, self.e_obs.value)
+        self.on_save(self.original_row, new_row)
+        self.close()
+
+
+# -------------------------
+# Entry point for running as a script (desktop)
+# -------------------------
+def main():
+    return UTMApp("UTM Export", "org.example.utmexport")
+
+
+if __name__ == "__main__":
+    app = main()
+    app.main_loop()

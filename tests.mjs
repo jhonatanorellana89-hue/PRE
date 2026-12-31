@@ -188,6 +188,7 @@ try {
   await tab.getByLabel("Predio principal").selectOption({ index: 1 });
   await tab.getByText(/Área del polígono del predio: 1.0000 ha/).waitFor();
   await layers.setInputFiles(files[1]);
+  await tab.getByText("Retirar capa", { exact: true }).nth(2).waitFor();
   assert.equal(await tab.getByText("Retirar capa", { exact: true }).count(), 3);
   await tab.getByText("Retirar capa", { exact: true }).last().click();
   for (const checkbox of await tab

@@ -25,6 +25,8 @@ export function save(blob: Blob, name: string) {
 }
 export const dataURL = (file: Blob) =>
   new Promise<string>((resolve, reject) => {
+    if (!["application/pdf", "image/png", "image/jpeg"].includes(file.type))
+      return reject(Error("Seleccione PDF, PNG o JPEG"));
     const reader = new FileReader();
     reader.onload = () => resolve(String(reader.result));
     reader.onerror = reject;
@@ -164,15 +166,24 @@ export async function read(f: File, t: boolean, z: string) {
         ? kml(new DOMParser().parseFromString(await f.text(), "text/xml"))
         : JSON.parse(await f.text());
   const result: Row[] = [];
-  for (const g of [geo].flat()) {
+  const groups = [geo].flat();
+  for (const g of groups)
     if (g.crs && !/(4326|CRS84)$/i.test(g.crs.properties?.name))
       throw Error("GeoJSON requiere WGS84");
+  for (const g of [{ features: groups.flatMap((x) => x.features || [x]) }]) {
     const features = g.features || [g];
     const polygons = features.filter(
       (v: any) => v.geometry?.type === "Polygon",
     );
     if (!t && polygons.length > 1) throw Error("Importe una sola parcela");
-    for (const v of !t && polygons.length ? polygons : features) {
+    const tagged = features.filter(
+      (v: any) => v.geometry?.type === "Point" && v.properties?.Vertice,
+    );
+    for (const v of !t && polygons.length
+      ? tagged.length === polygons[0].geometry.coordinates[0].length - 1
+        ? tagged
+        : polygons
+      : features) {
       const { geometry: b, properties: a = {} } = v;
       if (b.type === "Polygon" && b.coordinates.length !== 1)
         throw Error("No se admiten huecos");
@@ -197,7 +208,8 @@ export async function read(f: File, t: boolean, z: string) {
           r.Código ||= a.name || "A" + (result.length + 1);
           r.Zona = z + "S";
           r["Nombre común"] ||= "Sin identificar";
-        } else r.Vertice ||= a.name || "V" + (result.length + 1);
+        } else if (b.type === "Polygon") r.Vertice = "V" + (result.length + 1);
+        else r.Vertice ||= a.name || "V" + (result.length + 1);
         result.push(r);
       }
     }

@@ -44,7 +44,7 @@ import {
 } from "./model";
 import { save, read, excel, spatial, dataURL, csv } from "./io";
 import { consolidate, report } from "./pdf";
-import { plan, titles } from "./plans";
+import { references, plan, titles } from "./plans";
 import "./style.css";
 const tabs = [
   "Panel principal",
@@ -374,6 +374,10 @@ function App({ initial }: { initial: Project }) {
                 run(async () => {
                   const data = await dataURL(f);
                   patch({
+                    originals: [
+                      ...(p.originals || []),
+                      { file: d.file, data: d.data },
+                    ],
                     docs: p.docs.map((v, j) =>
                       i === j ? { ...d, data, file: f.name, rotation: 0 } : v,
                     ),
@@ -414,7 +418,13 @@ function App({ initial }: { initial: Project }) {
             <button
               onClick={() => {
                 if (confirm("¿Retirar documento?"))
-                  patch({ docs: p.docs.filter((_, j) => i !== j) });
+                  patch({
+                    originals: [
+                      ...(p.originals || []),
+                      { file: d.file, data: d.data },
+                    ],
+                    docs: p.docs.filter((_, j) => i !== j),
+                  });
               }}
             >
               Eliminar
@@ -850,6 +860,30 @@ function App({ initial }: { initial: Project }) {
           {tab === 6 && (
             <>
               <section>
+                <h2>Referencias del plano de ubicación</h2>
+                <p>
+                  GeoJSON WGS 84 con puntos para centros poblados y líneas para
+                  vías. Se dibujan las entidades dentro del encuadre.
+                </p>
+                <div className="bar">
+                  <Upload
+                    accept=".geojson,.json"
+                    run={(f) =>
+                      run(async () =>
+                        patch({
+                          references: references(JSON.parse(await f.text())),
+                        }),
+                      )
+                    }
+                  >
+                    Añadir vías y centros poblados
+                  </Upload>
+                  {!!p.references?.length && (
+                    <button onClick={() => patch({ references: [] })}>
+                      Retirar {p.references.length} referencias
+                    </button>
+                  )}
+                </div>
                 <h2>Membrete</h2>
                 {profile}
                 <div className="bar">
@@ -936,6 +970,26 @@ function App({ initial }: { initial: Project }) {
                   Adjuntar PDF o imagen
                 </Upload>
               </div>
+              {!!p.originals?.length && (
+                <details>
+                  <summary>
+                    Originales retirados (incluidos en la copia local)
+                  </summary>
+                  {p.originals.map((v, i) => (
+                    <button
+                      key={i}
+                      onClick={() => {
+                        const a = document.createElement("a");
+                        a.href = v.data;
+                        a.download = v.file;
+                        a.click();
+                      }}
+                    >
+                      Descargar {v.file}
+                    </button>
+                  ))}
+                </details>
+              )}
               {p.docs.map((d, i) => (
                 <React.Fragment key={i}>
                   <h3>{label(p, d.kind)}</h3>
@@ -1005,7 +1059,7 @@ function App({ initial }: { initial: Project }) {
                         !["17", "18", "19"].includes(r.zone) ||
                         check(r.points, r.zone, false) ||
                         check(r.trees, r.zone, true) ||
-                        !r.docs.every((d: any) =>
+                        ![...r.docs, ...(r.originals || [])].every((d: any) =>
                           /^data:(application\/pdf|image\/(png|jpeg));base64,/.test(
                             d.data,
                           ),

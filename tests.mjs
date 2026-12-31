@@ -75,21 +75,45 @@ try {
     (kind, i) => ({ kind, file: "test.pdf", data, rotation: i * 90 }),
   );
   await click("Historial");
-  await tab
-    .locator("input[type=file]")
-    .setInputFiles({
-      name: "test.sisplan",
-      mimeType: "application/json",
-      buffer: Buffer.from(JSON.stringify(p)),
-    });
+  await tab.locator("input[type=file]").setInputFiles({
+    name: "test.sisplan",
+    mimeType: "application/json",
+    buffer: Buffer.from(JSON.stringify(p)),
+  });
   await tab.getByText("1.0000 ha", { exact: true }).waitFor();
   await click("Vista previa y PDF");
   const out = await download("Exportar PDF foliado");
   await fs.writeFile("/tmp/test.pdf", out);
   assert.equal((await PDFDocument.load(out)).getPageCount(), 8);
   await click("Información geográfica");
-  for (const f of ["Excel", "GeoJSON", "KML", "SHP"])
-    console.log(f, (await download(f)).length);
+  const files = [];
+  for (const [f, ext] of Object.entries({
+    Excel: "xlsx",
+    GeoJSON: "geojson",
+    KML: "kml",
+    SHP: "zip",
+  })) {
+    const buffer = await download(f);
+    files.push({
+      buffer,
+      name: "test." + ext,
+      mimeType: "application/octet-stream",
+    });
+  }
+  for (const file of files) {
+    await click("Nuevo expediente");
+    await click("Información geográfica");
+    await tab.locator("input[type=file]").setInputFiles(file);
+    await tab.getByText("4 vértices").waitFor();
+    console.log("Reimportado", file.name);
+  }
+  await click("Historial");
+  await tab
+    .locator(".item")
+    .filter({ hasText: "PRUEBA FICTICIA" })
+    .getByText("Abrir")
+    .click();
+
   await tab.evaluate(() => navigator.serviceWorker.ready.then(() => true));
   await tab.context().setOffline(true);
   await tab.setViewportSize({ width: 375, height: 812 });

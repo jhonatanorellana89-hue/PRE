@@ -69,6 +69,8 @@ export const blank = (config = {}) => ({
     "Número inicial": "1",
     ...config,
   } as Row,
+  references: [] as { name: string; locations: number[][] }[],
+  originals: [] as { file: string; data: string }[],
   logo: "",
   size: "a4",
   orientation: "landscape",

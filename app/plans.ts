@@ -1,4 +1,5 @@
-import { analyze, color, ll, xy, type Project } from "./model";
+import proj4 from "proj4";
+import { crs, analyze, color, ll, xy, type Project } from "./model";
 import { booleanPointInPolygon as inside } from "@turf/boolean-point-in-polygon";
 import borders from "./peru.json";
 import { jsPDF } from "jspdf";
@@ -132,6 +133,24 @@ export async function plan(p: Project, i: number) {
     );
     text(y.toFixed(2), 11, Y(y) - 1, 2, 13);
   }
+  if (i === 1 && p.references?.length) {
+    c.save();
+    c.beginPath();
+    c.rect(11, 29, mw - 2, mh - 16);
+    c.clip();
+    for (const ref of p.references) {
+      const path = ref.locations.map(([lon, lat]) => {
+        const [x, y] = proj4("EPSG:4326", crs(p.zone), [lon, lat]);
+        return [X(x), Y(y)];
+      });
+      const [x, y] = path[0];
+      if (path.length === 1) box(x - 1, y - 1, 2, 2, "#97371f");
+      else line(path, "#bb712b", 0.5);
+      text(ref.name, x + 2, y - 1, 2.3, 28, "#703617");
+    }
+    c.restore();
+    text("Ocre: vías · Rojo: centros poblados", R - 49, B - 9, 2.4, 46);
+  }
   line(
     a.ring.map(([x, y]) => [X(x), Y(y)]),
     green,
@@ -218,6 +237,12 @@ export async function plan(p: Project, i: number) {
       c.fill();
       text(i ? v.Código : v.Vertice, u + 1.4, w - 1, i ? 2 : 2.8, 13);
     });
+  const [lon, lat] = ll([cx, cy], p.zone);
+  const [east, north] = proj4("EPSG:4326", crs(p.zone), [lon, lat + 0.001]);
+  c.save();
+  c.translate(R - 10, 39);
+  c.rotate(Math.atan2(east - cx, north - cy));
+  c.translate(10 - R, -39);
   text("N", R - 11, 33, 3);
   line(
     [
@@ -236,6 +261,7 @@ export async function plan(p: Project, i: number) {
     ink,
     0.5,
   );
+  c.restore();
   const sw = (step * 1000) / scale;
   box(15, B - 7, sw / 2, 1.6, ink);
   box(15 + sw / 2, B - 7, sw / 2, 1.6);
@@ -275,4 +301,36 @@ export async function plan(p: Project, i: number) {
   right.forEach((s, j) => text(s, W - 85, B + 6 + j * 6, 3, 71));
   pdf.addImage(canvas.toDataURL("image/jpeg", 0.96), "JPEG", 0, 0, W, H);
   return { canvas, pdf };
+}
+
+export function references(g: any) {
+  if (
+    g.type !== "FeatureCollection" ||
+    (g.crs && !/(4326|CRS84)$/i.test(g.crs.properties?.name))
+  )
+    throw Error("Use GeoJSON WGS84");
+  return g.features.map((f: any) => {
+    const { type, coordinates } = f.geometry;
+    if (!["Point", "LineString"].includes(type))
+      throw Error("Se requieren puntos o líneas simples");
+    const locations: number[][] =
+      type === "Point" ? [coordinates] : coordinates;
+    if (
+      !locations.length ||
+      locations.some(
+        ([lon, lat]) =>
+          !Number.isFinite(lon) ||
+          !Number.isFinite(lat) ||
+          lon < -84 ||
+          lon > -66 ||
+          lat < -21 ||
+          lat > 1,
+      )
+    )
+      throw Error("Revise las coordenadas geográficas");
+    return {
+      name: String(f.properties?.name || f.properties?.nombre || ""),
+      locations,
+    };
+  });
 }

@@ -1,0 +1,107 @@
+import { chromium } from "playwright";
+import assert from "node:assert/strict";
+import fs from "node:fs/promises";
+import { PDFDocument } from "pdf-lib";
+const browser = await chromium.launch({
+  executablePath: process.env.CHROME || "/usr/bin/chromium",
+  args: ["--no-sandbox"],
+});
+try {
+  const tab = await browser.newPage({ viewport: { width: 1360, height: 900 } });
+  tab.setDefaultTimeout(12000);
+  tab.on("console", (m) => {
+    if (m.type() === "error") console.log(m.text());
+  });
+  tab.on("pageerror", console.error);
+  tab.on("dialog", (d) => d.accept());
+  tab.on("response", (r) => {
+    if (r.status() >= 400) console.error(r.url(), r.status());
+  });
+  await tab.goto(process.env.URL || "http://localhost:4180/PRE/");
+  const click = (s) =>
+    tab.getByRole("button", { name: s, exact: true }).first().click();
+  async function download(s) {
+    const pending = tab.waitForEvent("download", { timeout: 25000 });
+    await click(s);
+    return fs.readFile(await (await pending).path());
+  }
+  const p = JSON.parse(await download("Crear copia"));
+  p.name = "PRUEBA FICTICIA";
+  p.owners = [
+    {
+      id: "prueba",
+      "Nombres y apellidos": "Titular ficticio",
+      DNI: "00000000",
+    },
+  ];
+  p.land = {
+    Predio: "Ficticio",
+    Departamento: "Junín",
+    Provincia: "Chanchamayo",
+    Distrito: "Perené",
+    "Superficie predio (ha)": "10",
+    "Documento de propiedad o posesión": "Prueba",
+  };
+  p.plant = {
+    Año: "2020",
+    Especies: "Pino",
+    Individuos: "1",
+    Distanciamiento: "3",
+    Finalidad: "Prueba",
+  };
+  p.points = [
+    [500000, 8800000],
+    [500100, 8800000],
+    [500100, 8800100],
+    [500000, 8800100],
+  ].map(([x, y], i) => ({
+    Este: String(x),
+    Norte: String(y),
+    Vertice: "V" + i,
+  }));
+  p.trees = [
+    {
+      Código: "A1",
+      Este: "500050",
+      Norte: "8800050",
+      Zona: "18S",
+      "Nombre común": "Pino",
+    },
+  ];
+  const doc = await PDFDocument.create();
+  doc.addPage().drawText("PRUEBA FICTICIA");
+  const data = await doc.saveAsBase64({ dataUri: true });
+  p.docs = ["Propiedad o posesión", "Anverso · prueba", "Reverso · prueba"].map(
+    (kind, i) => ({ kind, file: "test.pdf", data, rotation: i * 90 }),
+  );
+  await click("Historial");
+  await tab
+    .locator("input[type=file]")
+    .setInputFiles({
+      name: "test.sisplan",
+      mimeType: "application/json",
+      buffer: Buffer.from(JSON.stringify(p)),
+    });
+  await tab.getByText("1.0000 ha", { exact: true }).waitFor();
+  await click("Vista previa y PDF");
+  const out = await download("Exportar PDF foliado");
+  await fs.writeFile("/tmp/test.pdf", out);
+  assert.equal((await PDFDocument.load(out)).getPageCount(), 8);
+  await click("Información geográfica");
+  for (const f of ["Excel", "GeoJSON", "KML", "SHP"])
+    console.log(f, (await download(f)).length);
+  await tab.evaluate(() => navigator.serviceWorker.ready.then(() => true));
+  await tab.context().setOffline(true);
+  await tab.setViewportSize({ width: 375, height: 812 });
+  await tab.reload();
+  await tab.getByText("1.0000 ha", { exact: true }).waitFor();
+  assert(await tab.evaluate(() => document.documentElement.scrollWidth <= 375));
+  console.log(
+    "OK: restauración, área, PDF, capas, IndexedDB, PWA móvil sin conexión",
+  );
+} catch (err) {
+  console.log(err);
+  throw err;
+} finally {
+  await browser.close();
+}

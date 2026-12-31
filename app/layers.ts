@@ -57,6 +57,17 @@ export function parseLayer(g: any, layer: string): Reference[] {
         );
         return {
           name,
+          defaultName: name,
+          attributes: Object.fromEntries(
+            Object.entries(props)
+              .filter(
+                ([, v]) =>
+                  v == null ||
+                  ["string", "boolean", "number"].includes(typeof v),
+              )
+              .map(([k, v]) => [k, String(v ?? "")]),
+          ),
+
           layer,
           uid,
           locations,

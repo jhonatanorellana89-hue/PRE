@@ -2,14 +2,7 @@ import { registro } from "./registro";
 import { jsPDF } from "jspdf";
 import { autoTable } from "jspdf-autotable";
 import { PDFDocument, degrees } from "pdf-lib";
-import {
-  audit,
-  auditHeader,
-  analyze,
-  fields,
-  errors,
-  type Project,
-} from "./model";
+import { analyze, fields, errors, type Project } from "./model";
 import { rows } from "./io";
 import { plan } from "./plans";
 export function report(p: Project) {
@@ -36,12 +29,6 @@ export function report(p: Project) {
     body: [...a.summary, ["Total", String(p.trees.length)]],
     headStyles: { fillColor: "#124636" },
   });
-  if (audit(p).length)
-    autoTable(d, {
-      head: [["Ajuste al límite", ...auditHeader.slice(1)]],
-      body: audit(p),
-      headStyles: { fillColor: "#124636" },
-    });
   return d;
 }
 export async function attachment(doc: Project["docs"][number]) {

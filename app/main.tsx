@@ -130,7 +130,19 @@ function MapView({
       title.textContent =
         (r.name || "Referencia") +
         (choose && r.parcel ? " · Seleccionar predio" : "");
-      layer.bindTooltip(title).addTo(layers);
+      layer.addTo(layers);
+      if (r.labelField && r.name) {
+        title.textContent = r.name;
+        layer.bindTooltip(title, {
+          permanent: true,
+          direction: "center",
+          className: "parcel-label",
+          interactive: false,
+        });
+      } else if (r.labelField !== "" || (choose && r.parcel)) {
+        if (r.labelField === "") title.textContent = "Seleccionar predio";
+        layer.bindTooltip(title);
+      }
       if (choose && r.parcel) layer.on("click", () => pick.current?.(i));
     });
     if (parcel) {
@@ -579,26 +591,60 @@ function App({ initial }: { initial: Project }) {
         Agrega un ZIP con SHP, DBF, SHX y PRJ, selecciona los archivos juntos o
         carga GeoJSON. Las capas visibles también se incluyen en el plano.
       </p>
-      <label className="button">
-        Superponer capas
-        <input
-          hidden
-          multiple
-          type="file"
-          accept=".shp,.shx,.prj,.cpg,.dbf,.zip,.geojson,.json"
-          onChange={(e) => {
-            const files = Array.from(e.target.files || []);
-            e.target.value = "";
-            if (files.length)
-              run(async () =>
-                patch({ references: await loadLayers(files, references) }),
-              );
-          }}
-        />
-      </label>
+      {[true, false].map((direct) => (
+        <label key={String(direct)} className="button">
+          {direct ? "Cargar predio" : "Superponer capas"}
+          <input
+            hidden
+            multiple
+            type="file"
+            accept=".shp,.shx,.prj,.cpg,.dbf,.zip,.geojson,.json"
+            onChange={(e) => {
+              const files = Array.from(e.target.files || []);
+              e.target.value = "";
+              if (files.length)
+                run(async () => {
+                  const loaded = await loadLayers(files, references);
+                  if (!direct) {
+                    patch({ references: loaded });
+                    return;
+                  }
+                  const parcels = loaded
+                    .slice(references.length)
+                    .filter((r) => r.parcel);
+                  const ids = new Set(parcels.map((r) => r.uid));
+                  if (!ids.size)
+                    throw Error(
+                      "El archivo del predio debe contener polígonos.",
+                    );
+                  const chosen = ids.size === 1 ? parcels[0].uid : undefined;
+                  const next = loaded.map((r) => ({
+                    ...r,
+                    subject: !!chosen && chosen === r.uid,
+                  }));
+                  if (chosen && !parcelStats({ ...p, references: next }))
+                    throw Error("Polígono del predio inválido.");
+                  patch({ references: next });
+                  if (!chosen)
+                    warn(
+                      "Se encontraron varios predios. Elige el predio principal en el selector o en el mapa.",
+                    );
+                });
+            }}
+          />
+        </label>
+      ))}
+      <p>
+        Cargar predio selecciona automáticamente una parcela única. Si hay
+        varias, elige una en Predio principal. Para añadir colindantes usa
+        Superponer capas.
+      </p>
       {layerNames.map((name) => {
         const matches = (r: Reference) => (r.layer || "Referencias") === name;
         const features = references.filter(matches);
+        const keys = Array.from(
+          new Set(features.flatMap((r) => Object.keys(r.attributes || {}))),
+        ).filter(Boolean);
         return (
           <div key={name} className="bar item">
             <label>
@@ -620,6 +666,54 @@ function App({ initial }: { initial: Project }) {
                 }
               />
               {name} · {features.length}
+            </label>
+            <label>
+              Etiqueta de {name}
+              <select
+                value={
+                  features[0].labelField === undefined
+                    ? "auto"
+                    : features[0].labelField === ""
+                      ? "none"
+                      : "field:" + features[0].labelField
+                }
+                onChange={(e) => {
+                  const val = e.target.value,
+                    field =
+                      val === "auto"
+                        ? undefined
+                        : val === "none"
+                          ? ""
+                          : val.slice(6);
+                  patch({
+                    references: references.map((r) => {
+                      if (!matches(r)) return r;
+                      const defaultName = r.defaultName ?? r.name;
+                      return {
+                        ...r,
+                        defaultName,
+                        labelField: field,
+                        name:
+                          field === undefined
+                            ? defaultName
+                            : field &&
+                                r.attributes &&
+                                Object.hasOwn(r.attributes, field)
+                              ? r.attributes[field]
+                              : "",
+                      };
+                    }),
+                  });
+                }}
+              >
+                <option value="auto">Automática</option>
+                <option value="none">Sin etiqueta</option>
+                {keys.map((k) => (
+                  <option key={k} value={"field:" + k}>
+                    {k}
+                  </option>
+                ))}
+              </select>
             </label>
             <button
               onClick={() =>
@@ -645,7 +739,7 @@ function App({ initial }: { initial: Project }) {
                 !r.hidden &&
                 (!i || !r.uid || references[i - 1].uid !== r.uid) && (
                   <option key={i} value={i}>
-                    {r.name || "Parcela " + (i + 1)} ·{" "}
+                    {r.name || r.defaultName || "Parcela " + (i + 1)} ·{" "}
                     {r.layer || "Referencias"}
                   </option>
                 ),
@@ -744,7 +838,8 @@ function App({ initial }: { initial: Project }) {
             Coordenadas ajustadas ({adjusted.length}) · Revisar o deshacer
           </summary>
           <p>
-            El censo PDF y Excel incluye el historial de los ajustes vigentes.
+            El historial queda en el expediente local. El censo exporta las
+            coordenadas vigentes.
           </p>
           {audit(p).map(([code, x, y, u, v, d], i) => (
             <div key={code} className="bar item">
@@ -1048,6 +1143,25 @@ function App({ initial }: { initial: Project }) {
                           })
                         }
                       />
+                      <label className="bar">
+                        <input
+                          type="checkbox"
+                          checked={o.casado === "sí"}
+                          onChange={(e) =>
+                            patch({
+                              owners: p.owners.map((v, j) =>
+                                i === j
+                                  ? {
+                                      ...v,
+                                      casado: e.target.checked ? "sí" : "",
+                                    }
+                                  : v,
+                              ),
+                            })
+                          }
+                        />
+                        Casado/a · Dos recuadros de firma en el plano
+                      </label>
                       <details>
                         <summary>RUC y correo electrónico</summary>
                         <Form

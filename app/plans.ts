@@ -277,7 +277,12 @@ export async function plan(p: Project) {
         : "01   /   UBICACIÓN DEL PREDIO",
       "1 : " + scale.toLocaleString("es-PE"),
     );
-    clip(x + 0.25, y + 9.2, w - 0.5, h - 20);
+    const west = x + 4.5,
+      east = x + w - 4.5,
+      topEdge = y + 13,
+      bottom = y + h - 15;
+    box(x + 0.15, y + 9.15, w - 0.3, h - 20);
+    clip(west, topEdge, east - west, bottom - topEdge);
     for (const ref of refs) {
       const path = ref.utm.map(pt);
       if (ref.parcel) {
@@ -299,37 +304,44 @@ export async function plan(p: Project) {
       } else if (path.length === 1) dot(path[0][0], path[0][1], 1.3, "#a74d38");
       else line(path, "#bd8952", 0.58);
       const [u, v, z, q] = extent(path);
-      if (!ref.subject)
-        text(ref.name, (u + z) / 2 + 1, (v + q) / 2 - 1, 2.1, 25, muted);
+      if (ref.name && (!ref.subject || ref.labelField)) {
+        c.save();
+        c.textAlign = "center";
+        text(ref.name, (u + z) / 2, (v + q) / 2, 2.35, 25, "#202725");
+        c.restore();
+      }
     }
-    const step = nice(24 / unit);
-    c.setLineDash([1, 0.7]);
-    for (let j = -12; j <= 12; j++) {
+    const step = Math.max(1, Math.ceil(nice(Math.min(w, h - 24) / 3.8 / unit)));
+    const gridLabels: number[][] = [];
+    for (let j = -20; j <= 20; j++) {
       const e = (Math.floor(cx / step) + j) * step,
         n = (Math.floor(cy / step) + j) * step;
       const [u, v] = pt([e, n]);
-      line(
-        [
-          [u, y + 9],
-          [u, y + h],
-        ],
-        "#a3bab3",
-        0.16,
-      );
-      line(
-        [
-          [x, v],
-          [x + w, v],
-        ],
-        "#a3bab3",
-        0.16,
-      );
-      if (u > x + 13 && u < x + w - 8)
-        text(+e.toFixed(3), u - 4, y + 13, 2.2, 14, muted);
-      if (v > y + 32 && v < y + h - 13)
-        text(+n.toFixed(3), x + 1, v - 1, 2.2, 13, muted);
+      if (u >= west && u <= east) {
+        line(
+          [
+            [u, topEdge],
+            [u, bottom],
+          ],
+          "#808580",
+          0.24,
+        );
+        if (u > west + 6 && u < east - 6)
+          gridLabels.push([e, u, y + 12.3, 0], [e, u, bottom + 3.1, 0]);
+      }
+      if (v >= topEdge && v <= bottom) {
+        line(
+          [
+            [west, v],
+            [east, v],
+          ],
+          "#808580",
+          0.24,
+        );
+        if (v > topEdge + 7 && v < bottom - 7)
+          gridLabels.push([n, west - 1.2, v, 1], [n, east + 3.2, v, 1]);
+      }
     }
-    c.setLineDash([]);
     line(a.ring.map(pt), "white", 1.45);
     line(
       a.ring.map(pt),
@@ -360,7 +372,7 @@ export async function plan(p: Project) {
         ]) {
           const X = u + du,
             Y = v + dv;
-          if (X < x + 1 || X + len > x + w - 1 || Y < y + 13 || Y > y + h - 12)
+          if (X < west || X + len > east || Y < topEdge + size || Y > bottom)
             continue;
           if (
             taken.some(
@@ -433,7 +445,7 @@ export async function plan(p: Project) {
     const [lng, lat] = ll([cx, cy], p.zone),
       [e, n] = proj4("EPSG:4326", crs(p.zone), [lng, lat + 0.001]);
     c.save();
-    c.translate(x + 10, y + 24);
+    c.translate(x + 11, y + 26);
     c.rotate(Math.atan2(e - cx, n - cy));
     bold("N", -1.55, -6.7, 4, 4);
     line(
@@ -460,6 +472,19 @@ export async function plan(p: Project) {
       "white",
     );
     c.restore();
+    c.restore();
+    c.save();
+    c.strokeStyle = "#494f4b";
+    c.lineWidth = 0.24;
+    c.strokeRect(west, topEdge, east - west, bottom - topEdge);
+    for (const [value, u, v, vertical] of gridLabels) {
+      c.save();
+      c.translate(u, v);
+      if (vertical) c.rotate(-Math.PI / 2);
+      c.textAlign = "center";
+      text(value, 0, 0, 2.75, 14, "#111");
+      c.restore();
+    }
     c.restore();
     const d = nice(16 / unit),
       length = d * unit;
@@ -652,7 +677,23 @@ export async function plan(p: Project) {
   );
   const ty = dy + dataHeight + gap;
   box(rx, ty, right, titleH);
-  const parts = [rx, rx + right * 0.39, rx + right * 0.72, rx + right];
+  const parts = [rx, rx + right * 0.27, rx + right * 0.55, rx + right * 0.77];
+  const signatures = p.owners.some((o) => o.casado === "sí") ? 2 : 1;
+  const signH = (titleH - 11) / signatures;
+  for (let i = 0; i < signatures; i++) {
+    const sx = parts[3] + 1,
+      sy = ty + i * signH + 0.65,
+      sw = rx + right - sx - 1;
+    box(sx, sy, sw, signH - 1.3);
+    bold(
+      "TITULAR DEL ÁREA" + (signatures === 2 ? "   " + (i + 1) : ""),
+      sx + 2,
+      sy + 4,
+      2.35,
+      sw - 4,
+      dark,
+    );
+  }
   const blocks = [
     [
       "TITULAR Y PREDIO",
@@ -712,7 +753,7 @@ export async function plan(p: Project) {
   );
   text(
     "Fuente: datos del expediente · Límites referenciales: juaneladio/peru-geojson" +
-      (refs.length ? " · Referencias GeoJSON locales" : ""),
+      (refs.length ? " · Capas de referencia locales" : ""),
     rx + 3,
     ty + titleH - 7,
     2.35,

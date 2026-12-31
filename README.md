@@ -59,7 +59,7 @@ El Excel conserva las cuatro hojas del modelo. Las celdas de resumen son una ins
 
 Planos genera una sola lámina PDF o PNG con dos escalas, mapa del Perú, provincia, distrito, censo por especie, cuadro UTM y membrete. A3 horizontal es el valor inicial para proyectos nuevos. En proyectos anteriores se respeta el tamaño guardado. Para mostrar límites de predios, cargar un GeoJSON WGS 84 con polígonos simples cerrados y elegir el predio principal. Las referencias son locales. Sin esta capa se muestra únicamente la geometría ingresada. El punto en los mapas de ubicación indica el centroide. Si no hay espacio para todas las etiquetas se conserva cada punto y se informa la cantidad de códigos omitidos.
 
-Censo forestal, Información geográfica, Planos y Vista previa y PDF permiten revisar árboles exteriores. Alinear al límite calcula la proyección UTM más cercana sobre los segmentos del perímetro, incluidos los extremos. Verificar la zona, la medición y la distancia antes de confirmar. Los árboles en el borde cuentan como interiores. El ajuste no modifica el polígono ni acredita el lugar real de medición. La copia .sisplan conserva los originales y el censo PDF y Excel informa las correcciones vigentes. En Coordenadas ajustadas se puede restaurar una fila o todas. Las capas y el formato de registro usan las coordenadas actuales.
+Censo forestal, Información geográfica, Planos y Vista previa y PDF permiten revisar árboles exteriores. Alinear al límite calcula la proyección UTM más cercana sobre los segmentos del perímetro, incluidos los extremos. Verificar la zona, la medición y la distancia antes de confirmar. Los árboles en el borde cuentan como interiores. El ajuste no modifica el polígono ni acredita el lugar real de medición. La copia .sisplan conserva los originales. El censo PDF y Excel solo muestra las coordenadas vigentes. En Coordenadas ajustadas se puede restaurar una fila o todas. Las capas y el formato de registro usan las coordenadas actuales.
 
 ## Visor, catastro y datos automáticos
 
@@ -76,3 +76,5 @@ La selección de departamento, provincia y distrito funciona sin conexión. El c
 ### Registro rápido
 
 El nombre del predio identifica el expediente salvo que se indique otro nombre. Para varios titulares se pueden reutilizar los datos de contacto. En el censo, activar «Repetir especie» para avanzar el código conservando la especie y dejando libres las coordenadas y mediciones. Revisar los datos antes de exportar.
+
+En Titulares marca Casado/a para imprimir dos recuadros de firma en el plano. Por defecto se imprime uno. Cargar predio selecciona una parcela única. Si hay varias, elige el predio principal. En Superponer capas elige la etiqueta de cada capa mediante un atributo del DBF o GeoJSON. Para capas antiguas sin atributos guardados, vuelve a cargar el archivo. Los atributos se guardan localmente y se incluyen en la copia de seguridad.

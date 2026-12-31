@@ -76,6 +76,9 @@ export const blank = (config = {}) => ({
     parcel?: boolean;
     subject?: boolean;
     layer?: string;
+    attributes?: Record<string, string>;
+    labelField?: string;
+    defaultName?: string;
     hidden?: boolean;
     uid?: string;
     holes?: number[][][];
@@ -310,15 +313,6 @@ export function audit(p: Project) {
       ).toFixed(3),
     ]);
 }
-export const auditHeader = [
-  "Código",
-  "Este original",
-  "Norte original",
-  "Este ajustado",
-  "Norte ajustado",
-  "Cambio (m)",
-];
-
 export type Reference = Project["references"][number];
 export const visibleRefs = (p: Project) =>
   (p.references || []).filter((r) => !r.hidden);

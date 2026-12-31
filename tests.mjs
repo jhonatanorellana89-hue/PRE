@@ -97,13 +97,16 @@ try {
   });
   await tab.getByText("1.0000 ha", { exact: true }).waitFor();
   await click("Titulares");
-  await tab
-    .locator("input[type=file]")
-    .setInputFiles({
-      name: "dni-ficticio.pdf",
-      mimeType: "application/pdf",
-      buffer: Buffer.from(await doc.save()),
-    });
+  await tab.getByLabel(/Casado/).check();
+  assert.equal(
+    JSON.parse(await download("Crear copia")).owners[0].casado,
+    "sí",
+  );
+  await tab.locator("input[type=file]").setInputFiles({
+    name: "dni-ficticio.pdf",
+    mimeType: "application/pdf",
+    buffer: Buffer.from(await doc.save()),
+  });
   await tab.getByText(/DNI adjunto/).waitFor();
   await click("Documentos");
   assert.equal(await tab.getByText(/anverso|reverso/i).count(), 0);
@@ -197,12 +200,18 @@ try {
       mimeType: "application/octet-stream",
     });
   }
-  const layers = tab.locator("input[type=file][multiple]");
-  await layers.setInputFiles(files[3]);
-  await tab.getByLabel("Predio principal").selectOption({ index: 1 });
+  const layers = tab.getByLabel("Superponer capas");
+  await tab.getByLabel("Cargar predio").setInputFiles(files[3]);
   await tab.getByText(/Área del polígono del predio: 1.0000 ha/).waitFor();
   await layers.setInputFiles(files[1]);
   await tab.getByText("Retirar capa", { exact: true }).nth(2).waitFor();
+  const field = tab.getByLabel("Etiqueta de test.geojson");
+  await field.selectOption("field:id");
+  assert.equal(
+    JSON.parse(await download("Crear copia")).references.at(-1).labelField,
+    "id",
+  );
+  await field.selectOption("none");
   assert.equal(await tab.getByText("Retirar capa", { exact: true }).count(), 3);
   await tab.getByText("Retirar capa", { exact: true }).last().click();
   for (const checkbox of await tab

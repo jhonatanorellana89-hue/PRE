@@ -571,3 +571,14 @@ li {
   margin: 0;
   accent-color: #176448;
 }
+.leaflet-tooltip.parcel-label {
+  background: transparent;
+  border: 0;
+  box-shadow: none;
+  font-size: 11px;
+  color: #151d19;
+  text-shadow:
+    0 0 3px white,
+    0 0 3px white;
+  pointer-events: none;
+}

@@ -7,8 +7,6 @@ import shp from "shpjs";
 import proj4 from "proj4";
 import {
   analyze,
-  audit,
-  auditHeader,
   crs,
   fields,
   key,
@@ -63,8 +61,7 @@ export async function excel(p: Project, t: boolean, empty = false) {
     pattern: "solid",
     fgColor: { argb: "FF14533C" },
   };
-  if (t && !empty && audit(p).length)
-    book.addWorksheet("Ajustes al límite").addRows([auditHeader, ...audit(p)]);
+
   if (t && !empty)
     book
       .addWorksheet("Resumen")

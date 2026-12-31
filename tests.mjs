@@ -83,9 +83,12 @@ try {
   const doc = await PDFDocument.create();
   doc.addPage().drawText("PRUEBA FICTICIA");
   const data = await doc.saveAsBase64({ dataUri: true });
-  p.docs = ["Propiedad o posesión", "Anverso · prueba", "Reverso · prueba"].map(
-    (kind, i) => ({ kind, file: "test.pdf", data, rotation: i * 90 }),
-  );
+  p.docs = ["Propiedad o posesión"].map((kind, i) => ({
+    kind,
+    file: "test.pdf",
+    data,
+    rotation: i * 90,
+  }));
   await click("Historial");
   await tab.locator("input[type=file]").setInputFiles({
     name: "test.sisplan",
@@ -93,6 +96,17 @@ try {
     buffer: Buffer.from(JSON.stringify(p)),
   });
   await tab.getByText("1.0000 ha", { exact: true }).waitFor();
+  await click("Titulares");
+  await tab
+    .locator("input[type=file]")
+    .setInputFiles({
+      name: "dni-ficticio.pdf",
+      mimeType: "application/pdf",
+      buffer: Buffer.from(await doc.save()),
+    });
+  await tab.getByText(/DNI adjunto/).waitFor();
+  await click("Documentos");
+  assert.equal(await tab.getByText(/anverso|reverso/i).count(), 0);
   await click("Plantación");
   assert.equal(await tab.getByLabel("Individuos", { exact: true }).count(), 0);
   await click("Predio");
@@ -162,7 +176,7 @@ try {
   await fs.writeFile("/tmp/generated.pdf", await download("Formato 01 PDF"));
   const out = await download("Exportar PDF foliado");
   await fs.writeFile("/tmp/test.pdf", out);
-  assert.equal((await PDFDocument.load(out)).getPageCount(), 8);
+  assert.equal((await PDFDocument.load(out)).getPageCount(), 7);
   const sample = await PDFDocument.load(
     await fs.readFile("/tmp/generated.pdf"),
   );
@@ -226,6 +240,14 @@ try {
     Código: "A" + (i + 1),
   }));
   p.plant.Individuos = "82";
+  p.docs.push(
+    ...["Anverso · prueba", "Reverso · prueba"].map((kind) => ({
+      kind,
+      file: "legacy.pdf",
+      data,
+      rotation: 0,
+    })),
+  );
   await tab.locator("input[type=file]").setInputFiles({
     name: "test.sisplan",
     mimeType: "application/json",
@@ -238,6 +260,40 @@ try {
   const extra = await download("Formato 01 PDF");
   assert.equal((await PDFDocument.load(extra)).getPageCount(), 4);
   await fs.writeFile("/tmp/extra.pdf", extra);
+  const migrated = JSON.parse(await download("Crear copia"));
+  assert.equal(
+    migrated.docs.filter((d) => d.kind === "DNI · prueba").length,
+    2,
+  );
+  await click("Nuevo expediente");
+  await tab.getByLabel("DNI", { exact: true }).waitFor({ timeout: 3000 });
+  assert.equal(await tab.getByLabel("DNI", { exact: true }).count(), 1);
+  await click("Predio");
+  await tab.getByLabel("Predio", { exact: true }).fill("Prueba de nombre");
+  assert.equal(
+    JSON.parse(await download("Crear copia")).name,
+    "Prueba de nombre",
+  );
+  await click("Censo forestal");
+  await tab.getByLabel(/Repetir especie/).check();
+  for (const [key, value] of Object.entries({
+    Código: "P009",
+    "Nombre común": "Pino",
+    Este: "500100",
+    Norte: "8800100",
+  }))
+    await tab.getByLabel(key, { exact: true }).fill(value);
+  await click("Guardar fila");
+  assert.equal(
+    await tab.getByLabel("Código", { exact: true }).inputValue(),
+    "P010",
+  );
+  assert.equal(await tab.getByLabel("Este", { exact: true }).inputValue(), "");
+  assert.equal(
+    await tab.getByLabel("Nombre común", { exact: true }).inputValue(),
+    "Pino",
+  );
+  console.log("DNI único, migración y llenado rápido correctos");
   console.log(
     "OK: restauración, área, PDF, capas, IndexedDB, PWA móvil sin conexión",
   );

@@ -194,12 +194,32 @@ export function volume(p: Project, t: Row) {
     (h && d ? (Math.PI * (d / 200) ** 2 * h * num(p.factor)).toFixed(4) : "")
   );
 }
+export function normalizeDocuments(p: Project): Project {
+  // Preserve both legacy files and their order in the same DNI category.
+  return {
+    ...p,
+    docs: p.docs.map((d) => ({
+      ...d,
+      kind: d.kind.replace(/^(Anverso|Reverso) · /, "DNI · "),
+    })),
+  };
+}
 export const kinds = (p: Project) => [
   "Propiedad o posesión",
-  ...p.owners.flatMap((o, i) =>
-    ["Anverso", "Reverso"].map((side) => side + " · " + o.id),
-  ),
+  ...p.owners.map((o) => "DNI · " + o.id),
 ];
+export function nextCode(rows: Row[], previous: string) {
+  const match = previous?.match(/^(.*?)([0-9]+)$/);
+  const used = new Set(rows.map((t) => key(t.Código)));
+  let n = match ? Number(match[2]) + 1 : rows.length + 1;
+  if (!Number.isSafeInteger(n)) return "";
+  for (let i = 0; i <= rows.length; i++) {
+    const code =
+      (match?.[1] ?? "A") + String(n + i).padStart(match?.[2].length || 3, "0");
+    if (!used.has(key(code))) return code;
+  }
+  return "";
+}
 export function errors(p: Project) {
   const a = analyze(p);
   return [

@@ -47,8 +47,8 @@ export async function plan(p: Project) {
   function box(x: number, y: number, w: number, h: number, fill = "white") {
     c.fillStyle = fill;
     c.fillRect(x, y, w, h);
-    c.lineWidth = 0.23;
-    c.strokeStyle = ink;
+    c.lineWidth = 0.2;
+    c.strokeStyle = "#68867f";
     c.strokeRect(x, y, w, h);
   }
   function text(
@@ -79,22 +79,23 @@ export async function plan(p: Project) {
     width = W / ratio,
     height = H / ratio;
   c.scale(ratio, ratio);
-  const gap = 3,
-    left = portrait ? width - 12 : 169,
+  const top = 30,
+    gap = 3,
+    left = portrait ? width - 12 : 148,
     right = portrait ? width - 12 : width - left - 15;
   const rx = portrait ? 6 : 6 + left + gap,
-    ry = portrait ? 143 : 6;
+    ry = portrait ? 155 : top;
   const contextW = portrait ? 188 : left,
-    contextH = portrait ? 134 : 184;
+    contextH = portrait ? 122 : 171;
   const dataHeight = Math.min(
     68,
-    Math.max(41, 11 + Math.max(p.points.length, a.species.length) * 3.15),
+    Math.max(40, 11 + Math.max(p.points.length, a.species.length) * 3.15),
   );
-  const titleH = portrait ? 61 : 66;
+  const titleH = portrait ? 53 : 51;
   const detailH = height - 6 - ry - titleH - dataHeight - 6;
-  const dark = "#123e37",
+  const dark = "#103a36",
     muted = "#476661",
-    paper = "#f5f8f4",
+    paper = "#fafbf8",
     gold = "#f6c948",
     red = "#c04b30";
   const bold = (
@@ -125,15 +126,99 @@ export async function plan(p: Project) {
     c.clip();
   }
   function heading(x: number, y: number, w: number, label: string, extra = "") {
-    box(x, y, w, 9, dark);
-    bold(label, x + 3, y + 6.1, 3.35, w * 0.72, "white");
+    box(x, y, w, 9, "#e6efeb");
+    c.fillStyle = green;
+    c.fillRect(x, y, 1, 9);
+    bold(label, x + 3, y + 6, 3.16, w * 0.75, dark);
     if (extra) {
       c.textAlign = "right";
-      text(extra, x + w - 3, y + 6, 2.8, w * 0.26, "#d6f3cf");
+      bold(extra, x + w - 3, y + 6, 3, w * 0.24, green);
       c.textAlign = "left";
     }
   }
-
+  const number = String(p.profile["Número inicial"] || 1).padStart(2, "0");
+  const location = [
+    p.land.Departamento,
+    p.land.Provincia,
+    p.land.Distrito,
+    p.land.Sector,
+  ]
+    .filter(Boolean)
+    .join("   /   ");
+  const span = width - 12,
+    metrics = portrait ? 129 : 177;
+  box(6, 6, span, 21, dark);
+  c.fillStyle = "#c1d78f";
+  c.fillRect(6, 6, 1.6, 21);
+  if (p.logo) {
+    const logo = new Image();
+    logo.src = p.logo;
+    await logo.decode();
+    const k = Math.min(14 / logo.width, 14 / logo.height);
+    c.fillStyle = "white";
+    c.fillRect(10, 8.5, 16, 16);
+    c.drawImage(
+      logo,
+      18 - (logo.width * k) / 2,
+      16.5 - (logo.height * k) / 2,
+      logo.width * k,
+      logo.height * k,
+    );
+  } else {
+    for (const [x, y, r] of [
+      [15, 18, 4],
+      [21, 16, 5],
+      [20, 20, 5.5],
+    ]) {
+      line(
+        [
+          [x - r, y + 2],
+          [x, y - r - 1],
+          [x + r, y + 2],
+        ],
+        "#c1d78f",
+        0.62,
+      );
+    }
+    line(
+      [
+        [12, 23],
+        [25, 23],
+      ],
+      "#c1d78f",
+      0.5,
+    );
+  }
+  bold(
+    "REGISTRO DE PLANTACIÓN FORESTAL    /    " +
+      (p.land.Predio || p.name).toUpperCase(),
+    30,
+    15.3,
+    portrait ? 4.55 : 5.45,
+    width - metrics - 42,
+    "white",
+  );
+  text(location || p.name, 30, 22, 3.25, width - metrics - 42, "#d6e9e0");
+  const step = metrics / 4;
+  const facts = [
+    ["PREDIO", landArea(p) ? landArea(p) + " ha" : "Sin declarar"],
+    ["PLANTACIÓN", a.ha + " ha"],
+    ["ÁRBOLES", String(p.trees.length)],
+    ["PLANO", number],
+  ];
+  facts.forEach(([key, value], i) => {
+    const u = width - 6 - metrics + i * step;
+    line(
+      [
+        [u, 10],
+        [u, 23],
+      ],
+      "#52766d",
+      0.24,
+    );
+    bold(key, u + 4, 13.6, 2.55, step - 7, "#c1d78f");
+    bold(value, u + 4, 21, 4.65, step - 7, "white");
+  });
   const origin = a.pts[0];
   let sx = 0,
     sy = 0,
@@ -245,11 +330,12 @@ export async function plan(p: Project) {
         text(+n.toFixed(3), x + 1, v - 1, 2.2, 13, muted);
     }
     c.setLineDash([]);
+    line(a.ring.map(pt), "white", 1.45);
     line(
       a.ring.map(pt),
       detail ? green : red,
       0.7,
-      detail ? "#a7e8af99" : "#ffad848f",
+      detail ? "#b5e2c3c9" : "#ffc59fc4",
     );
     if (detail) {
       const taken: number[][] = [];
@@ -378,25 +464,51 @@ export async function plan(p: Project) {
     const d = nice(16 / unit),
       length = d * unit;
     const Y = y + h - 7;
+    line(
+      [
+        [x, y + h - 10.8],
+        [x + w, y + h - 10.8],
+      ],
+      "#97aca3",
+      0.22,
+    );
+
     box(x + 4, Y, length / 2, 1.6, dark);
     box(x + 4 + length / 2, Y, length / 2, 1.6);
     text("0", x + 4, Y + 4.8, 2.3, 6);
     text(+d.toFixed(4) + " m", x + length, Y + 4.8, 2.3, 16);
-    text(
-      detail
-        ? "■ Vértices   /   ● Árboles   /   Verde: plantación   /   Aro oscuro: ajuste   /   Aro rojo: exterior"
-        : "Rojo: plantación    /    " +
-            (refs.some((r) => r.subject) ? "Gris: predio" : "Entorno UTM"),
-      x + 61,
-      Y + 2,
-      2.6,
-      w - 66,
-      muted,
-    );
+    const symbols = detail
+      ? ["Vértice", "Árbol", "Plantación", "Ajustado", "Exterior"]
+      : ["Plantación", ...(parcel ? ["Predio", "Centroide"] : [])];
+    const spacing = (w - 53) / symbols.length;
+    symbols.forEach((name, i) => {
+      const u = x + 53 + i * spacing,
+        v = Y + 1.45;
+      if (name === "Vértice") box(u, v - 1.1, 2.2, 2.2, gold);
+      if (name === "Árbol") dot(u + 1, v, 1.25, green);
+      if (name === "Plantación")
+        line(
+          [
+            [u, v - 1.2],
+            [u + 3, v - 1.2],
+            [u + 3, v + 1.2],
+            [u, v + 1.2],
+            [u, v - 1.2],
+          ],
+          detail ? green : red,
+          0.42,
+          detail ? "#b5e2c3" : "#ffc59f",
+        );
+      if (name === "Predio") box(u, v - 1.2, 3, 2.4, "#d8dedf");
+      if (name === "Centroide") dot(u + 1, v, 1.4, "#3044a8");
+      if (name === "Ajustado" || name === "Exterior")
+        dot(u + 1, v, 1.43, "white", name === "Exterior" ? red : dark);
+      text(name, u + 4.4, v + 0.9, 2.7, spacing - 5, dark);
+    });
     return scale;
   }
   let hidden = 0;
-  const general = panel(6, 6, contextW, contextH, false);
+  const general = panel(6, top, contextW, contextH, false);
   const scale = panel(rx, ry, right, detailH, true);
   // Recuadros de referencia que parten de los límites políticos locales.
   const hits = borders.map((g) => g.find((f) => inside(center, f as any)));
@@ -406,9 +518,11 @@ export async function plan(p: Project) {
       : g.geometry.coordinates.map((v: number[][][]) => v[0]);
   for (let i = 0; i < 3; i++) {
     const w = portrait ? left - contextW - gap : (left - 2 * gap) / 3,
-      h = portrait ? (contextH - 2 * gap) / 3 : height - 6 - 6 - contextH - gap;
+      h = portrait
+        ? (contextH - 2 * gap) / 3
+        : height - 6 - top - contextH - gap;
     const x = portrait ? 6 + contextW + gap : 6 + i * (w + gap),
-      y = portrait ? 6 + i * (h + gap) : 6 + contextH + gap;
+      y = portrait ? top + i * (h + gap) : top + contextH + gap;
     box(x, y, w, h, "#edf4f6");
     heading(x, y, w, ["PERÚ", "PROVINCIA", "DISTRITO"][i]);
     const focus = hits[i];
@@ -440,7 +554,8 @@ export async function plan(p: Project) {
       ),
     );
     const [u, v] = pos(center);
-    dot(u, v, 1.55, red);
+    dot(u, v, 2.35, "#ffffffcc", red);
+    dot(u, v, 1.5, red);
     c.restore();
     bold(
       focus?.properties.name || "Sin cobertura",
@@ -460,7 +575,7 @@ export async function plan(p: Project) {
     legend = false,
   ) {
     box(x, dy, w, dataHeight);
-    if (legend) heading(x, dy, w, title);
+    if (legend) heading(x, dy, w, title, "CANT.     /     %");
     else heading(x, dy, w, "");
     const columns = Math.max(
       1,
@@ -469,7 +584,7 @@ export async function plan(p: Project) {
     const count = Math.ceil(rows.length / columns),
       cw = w / columns,
       rh = Math.min(5, (dataHeight - 10) / Math.max(1, count));
-    const columnsX = legend ? [0.12, 0.8, 1] : [0.02, 0.24, 0.6, 1];
+    const columnsX = legend ? [0.1, 0.68, 0.82, 1] : [0.02, 0.24, 0.6, 1];
     if (!legend)
       for (let col = 0; col < columns; col++)
         ["VÉRTICE", "ESTE (m)", "NORTE (m)"].forEach((label, j) =>
@@ -479,7 +594,7 @@ export async function plan(p: Project) {
             dy + 6,
             3.1,
             cw * (columnsX[j + 1] - columnsX[j]) * 0.94,
-            "white",
+            dark,
           ),
         );
     rows.forEach((row, i) => {
@@ -489,8 +604,22 @@ export async function plan(p: Project) {
         c.fillStyle = "#eef4f0";
         c.fillRect(u + 0.2, v, cw - 0.4, rh);
       }
-      if (legend)
-        dot(u + cw * 0.06, v + rh * 0.5, Math.min(1.25, rh * 0.34), color(i));
+      if (legend) {
+        dot(u + cw * 0.05, v + rh * 0.5, Math.min(1.25, rh * 0.34), color(i));
+        if (columns === 1 && count * rh < dataHeight - 18) {
+          const y = dy + dataHeight - 6;
+          const offset =
+            a.summary.slice(0, i).reduce((n, r) => n + Number(r[1]), 0) /
+            p.trees.length;
+          c.fillStyle = color(i);
+          c.fillRect(
+            x + 3 + (w - 6) * offset,
+            y,
+            ((w - 6) * Number(row[1])) / p.trees.length,
+            2.7,
+          );
+        }
+      }
       row.forEach((s, j) =>
         text(
           s,
@@ -514,78 +643,65 @@ export async function plan(p: Project) {
     "ESPECIES   ·   " +
       p.trees.length +
       (p.trees.length === 1 ? " ÁRBOL" : " ÁRBOLES"),
-    a.summary,
+    a.summary.map(([name, count]) => [
+      name,
+      count,
+      ((100 * Number(count)) / p.trees.length).toFixed(1) + " %",
+    ]),
     true,
   );
   const ty = dy + dataHeight + gap;
   box(rx, ty, right, titleH);
-  heading(
-    rx,
-    ty,
-    right,
-    "MAPA DE REGISTRO DE PLANTACIÓN",
-    "PLANO   " + String(p.profile["Número inicial"] || 1).padStart(2, "0"),
-  );
-  const a1 = rx + right * 0.39,
-    a2 = rx + right * 0.71;
-  for (const x of [a1, a2])
-    line(
-      [
-        [x, ty + 9],
-        [x, ty + titleH - 11],
-      ],
-      muted,
-      0.22,
-    );
-  function block(x: number, w: number, title: string, rows: string[]) {
-    bold(title, x + 3, ty + 15, 2.8, w - 5, green);
-    rows.forEach((s, i) =>
-      text(s, x + 3, ty + 21 + (i * (titleH - 35)) / 5, 2.85, w - 6),
-    );
-  }
-  block(rx, a1 - rx, "TITULARES Y PREDIO", [
-    p.owners.map((t) => t["Nombres y apellidos"]).join(" / "),
-    p.land.Predio || p.name,
-    [p.land.Departamento, p.land.Provincia, p.land.Distrito]
-      .filter(Boolean)
-      .join(" / "),
-    (p.land["Superficie predio (ha)"]
-      ? "Predio declarado: " + landArea(p) + " ha"
-      : "Predio") +
-      (parcel
-        ? "   ·   Polígono: " + parcel.ha + " ha"
-        : p.land["Superficie predio (ha)"]
-          ? ""
-          : " sin área"),
-    "Plantación: " +
-      a.ha +
-      " ha    ·    Perímetro: " +
-      a.length.toFixed(2) +
-      " m",
-  ]);
-  block(a1, a2 - a1, "REFERENCIA ESPACIAL", [
-    "WGS 84   /   UTM " + p.zone + "S",
-    parcel
-      ? "Centroide predio: " +
-        parcel.center.map((v) => v.toFixed(1)).join(" / ")
-      : "Centroide predio: sin polígono",
-    "Centroide plantación: " + centroid.map((v) => v.toFixed(1)).join(" / "),
-    "Ubicación  1 : " + general,
-    "Detalle  1 : " + scale,
-  ]);
-  block(a2, right * 0.29, "ELABORACIÓN", [
-    p.profile["Responsable técnico"] || "",
-    "CIP: " + (p.profile.CIP || "—"),
-    "Regente: " + (p.profile["Registro de regente"] || "—"),
-    p.profile.Fecha || "",
-    p.name,
-  ]);
-  if (p.logo) {
-    const img = new Image();
-    img.src = p.logo;
-    await img.decode();
-    c.drawImage(img, rx + right - 15, ty + 10, 12, 6);
-  }
+  const parts = [rx, rx + right * 0.39, rx + right * 0.72, rx + right];
+  const blocks = [
+    [
+      "TITULAR Y PREDIO",
+      p.owners.map((o) => o["Nombres y apellidos"]).join(" / ") || "—",
+      p.land.Predio || p.name,
+      parcel
+        ? "Área según polígono: " + parcel.ha + " ha"
+        : "Predio sin polígono de referencia",
+      "Perímetro de plantación: " + a.length.toFixed(2) + " m",
+    ],
+    [
+      "SISTEMA DE REFERENCIA",
+      "WGS 84   /   UTM " + p.zone + "S   /   EPSG 327" + p.zone,
+      parcel
+        ? "Centroide predio: " +
+          parcel.center.map((n) => n.toFixed(1)).join(" / ")
+        : "Centroide predio: sin polígono",
+      "Centroide plantación: " + centroid.map((n) => n.toFixed(1)).join(" / "),
+      "Escalas   1:" + general + "   /   1:" + scale,
+    ],
+    [
+      "RESPONSABLE TÉCNICO",
+      p.profile["Responsable técnico"] || "—",
+      "CIP: " +
+        (p.profile.CIP || "—") +
+        "    ·    Regente: " +
+        (p.profile["Registro de regente"] || "—"),
+      p.profile.Fecha || "",
+      p.name,
+    ],
+  ];
+  blocks.forEach(([title, ...rows], i) => {
+    const u = parts[i],
+      w = parts[i + 1] - u;
+    heading(u, ty, w, title);
+    if (i)
+      line(
+        [
+          [u, ty + 9],
+          [u, ty + titleH - 11],
+        ],
+        "#8ba098",
+        0.2,
+      );
+    rows.forEach((value, j) => {
+      if (j === 0) bold(value, u + 3, ty + 15, 3.1, w - 6, dark);
+      else text(value, u + 3, ty + 15 + j * 6.9, 2.88, w - 6, ink);
+    });
+  });
   line(
     [
       [rx, ty + titleH - 11],

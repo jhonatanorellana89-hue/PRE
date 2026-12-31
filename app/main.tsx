@@ -38,6 +38,8 @@ import {
   color,
   errors,
   kinds,
+  nextCode,
+  normalizeDocuments,
   label,
   ll,
   num,
@@ -255,6 +257,17 @@ function locationInput(k: string, row: Row, change: (r: Row) => void) {
     </select>
   );
 }
+const suggestions: Record<string, string[]> = {
+  Condición: ["Propietario", "Posesionario", "Copropietario"],
+  Finalidad: ["Producción", "Protección", "Restauración"],
+  "Documento de propiedad o posesión": [
+    "Título de propiedad",
+    "Constancia de posesión",
+    "Partida registral",
+  ],
+  "Tipo vegetativo": ["Árbol", "Arbusto", "Palmera"],
+  Estado: ["Sano", "Seco", "Aprovechable"],
+};
 function Form({
   names,
   row,
@@ -271,6 +284,17 @@ function Form({
           {k}
           {locationInput(k, row, change) ?? (
             <input
+              list={
+                suggestions[k]
+                  ? "sug-" + Object.keys(suggestions).indexOf(k)
+                  : undefined
+              }
+              inputMode={
+                ["DNI", "RUC", "Teléfono", "Año"].includes(k)
+                  ? "numeric"
+                  : undefined
+              }
+              maxLength={k === "DNI" ? 8 : k === "RUC" ? 11 : undefined}
               value={row[k] || ""}
               onChange={(e) => change({ ...row, [k]: e.target.value })}
             />
@@ -306,7 +330,7 @@ function Upload({
   );
 }
 function App({ initial }: { initial: Project }) {
-  const [p, update] = useState(initial),
+  const [p, update] = useState(() => normalizeDocuments(initial)),
     [tab, select] = useState(0),
     [status, state] = useState("Guardando…"),
     [error, warn] = useState(""),
@@ -320,7 +344,7 @@ function App({ initial }: { initial: Project }) {
     [preview, view] = useState(""),
     [sheet, showSheet] = useState(""),
     [paste, input] = useState(""),
-    [kind, choose] = useState(kinds(p)[0]);
+    [repeatSpecies, repeat] = useState(false);
   const a = analyze(p),
     issues = errors(p),
     tree = tab === 4,
@@ -356,6 +380,8 @@ function App({ initial }: { initial: Project }) {
       );
   }, [tab, p]);
   function go(n: number) {
+    if (n === 1 && !p.owners.length)
+      patch({ owners: [{ id: crypto.randomUUID() }] });
     select(n);
     toggle(false);
     search("");
@@ -364,11 +390,18 @@ function App({ initial }: { initial: Project }) {
     at(-1);
     input("");
     warn("");
-    choose(kinds(p)[0]);
+    repeat(false);
     window.scrollTo(0, 0);
   }
   function patch(o: Partial<Project>) {
     const next = { ...p, ...o, updated: Date.now() };
+    if (
+      o.land &&
+      (!p.name.trim() ||
+        p.name === "Nuevo expediente" ||
+        p.name === p.land.Predio)
+    )
+      next.name = o.land.Predio || "Nuevo expediente";
     if (o.trees || o.plant)
       next.plant = {
         ...next.plant,
@@ -399,9 +432,19 @@ function App({ initial }: { initial: Project }) {
         ...config?.profile,
         Fecha: new Date().toLocaleDateString("es-PE"),
       }),
+      owners: [{ id: crypto.randomUUID() }],
       logo: config?.logo || "",
     });
-    go(1);
+    select(1);
+    toggle(false);
+    search("");
+    filter("");
+    edit({});
+    at(-1);
+    input("");
+    warn("");
+    repeat(false);
+    window.scrollTo(0, 0);
   }
   function changeRows(next: Row[]) {
     if (
@@ -725,6 +768,35 @@ function App({ initial }: { initial: Project }) {
       )}
     </>
   );
+  const uploadFor = (kind: string) => {
+    const attached = p.docs.some((d) => d.kind === kind);
+    const dni = kind.startsWith("DNI · ");
+    if (dni && attached)
+      return <button onClick={() => go(7)}>✓ DNI adjunto · Revisar</button>;
+    return (
+      <Upload
+        accept=".pdf,.jpg,.jpeg,.png"
+        run={(f) =>
+          run(async () => {
+            const data = await dataURL(f);
+            patch({
+              docs: [...p.docs, { file: f.name, kind, data, rotation: 0 }].sort(
+                (a, b) =>
+                  Number(a.kind.includes(" · ")) -
+                  Number(b.kind.includes(" · ")),
+              ),
+            });
+          })
+        }
+      >
+        {dni
+          ? "Adjuntar DNI"
+          : attached
+            ? "Agregar otro documento"
+            : "Adjuntar sustento"}
+      </Upload>
+    );
+  };
   const docs = (k: string) =>
     p.docs.map(
       (d, i) =>
@@ -800,6 +872,13 @@ function App({ initial }: { initial: Project }) {
     );
   return (
     <>
+      {Object.values(suggestions).map((options, i) => (
+        <datalist key={i} id={"sug-" + i}>
+          {options.map((v) => (
+            <option key={v} value={v} />
+          ))}
+        </datalist>
+      ))}
       <aside className={menu ? "open" : ""}>
         <div className="brand">
           <Trees size={36} />
@@ -939,20 +1018,29 @@ function App({ initial }: { initial: Project }) {
           )}
           {[1, 2, 3].includes(tab) && (
             <section>
-              <label>
-                Nombre del proyecto
-                <input
-                  value={p.name}
-                  onChange={(e) => patch({ name: e.target.value })}
-                />
-              </label>
+              {tab === 2 && (
+                <details>
+                  <summary>Nombre del proyecto · {p.name}</summary>
+                  <p>
+                    Se usa el nombre del predio. Si deseas otro nombre,
+                    escríbelo aquí.
+                  </p>
+                  <input
+                    aria-label="Nombre del proyecto"
+                    value={p.name}
+                    onChange={(e) => patch({ name: e.target.value })}
+                  />
+                </details>
+              )}
               {tab === 1 ? (
                 <>
                   {p.owners.map((o, i) => (
                     <section key={o.id}>
                       <h2>Titular {i + 1}</h2>
                       <Form
-                        names={fields[0]}
+                        names={fields[0].filter(
+                          (k) => k !== "RUC" && k !== "Correo",
+                        )}
                         row={o}
                         change={(r) =>
                           patch({
@@ -960,8 +1048,42 @@ function App({ initial }: { initial: Project }) {
                           })
                         }
                       />
+                      <details>
+                        <summary>RUC y correo electrónico</summary>
+                        <Form
+                          names={["RUC", "Correo"]}
+                          row={o}
+                          change={(r) =>
+                            patch({
+                              owners: p.owners.map((v, j) => (j === i ? r : v)),
+                            })
+                          }
+                        />
+                      </details>
                       <div className="bar">
-                        <button onClick={() => go(7)}>Adjuntar DNI</button>
+                        {uploadFor("DNI · " + o.id)}
+                        {i > 0 && (
+                          <button
+                            onClick={() =>
+                              patch({
+                                owners: p.owners.map((v, j) =>
+                                  j === i
+                                    ? {
+                                        ...v,
+                                        Domicilio:
+                                          v.Domicilio || p.owners[0].Domicilio,
+                                        Teléfono:
+                                          v.Teléfono || p.owners[0].Teléfono,
+                                        Correo: v.Correo || p.owners[0].Correo,
+                                      }
+                                    : v,
+                                ),
+                              })
+                            }
+                          >
+                            Usar contacto del primer titular
+                          </button>
+                        )}
                         <button
                           onClick={() => {
                             if (confirm("¿Quitar titular y sus adjuntos?"))
@@ -1055,12 +1177,41 @@ function App({ initial }: { initial: Project }) {
                   </>
                 )}
                 {summary}
-                <details open={index >= 0 || !records.length}>
+                <details
+                  open={
+                    index >= 0 || !records.length || (tree && repeatSpecies)
+                  }
+                >
                   <summary>
                     {index < 0
                       ? "Añadir registro"
                       : "Editar fila " + (index + 1)}
                   </summary>
+                  {tree && index < 0 && (
+                    <div className="bar quick">
+                      <label>
+                        <input
+                          type="checkbox"
+                          checked={repeatSpecies}
+                          onChange={(e) => repeat(e.target.checked)}
+                        />{" "}
+                        Repetir especie y avanzar código al guardar
+                      </label>
+                      <button
+                        onClick={() =>
+                          edit({
+                            ...draft,
+                            Código: nextCode(
+                              p.trees,
+                              p.trees.at(-1)?.Código || "",
+                            ),
+                          })
+                        }
+                      >
+                        Sugerir código
+                      </button>
+                    </div>
+                  )}
                   <Form
                     names={h.filter((k) => k !== "Zona")}
                     row={draft}
@@ -1083,6 +1234,16 @@ function App({ initial }: { initial: Project }) {
                               ? [...records, row]
                               : records.map((v, j) => (j === index ? row : v)),
                           );
+                          if (tree && index < 0 && repeatSpecies)
+                            edit({
+                              "Nombre común": draft["Nombre común"],
+                              "Nombre científico":
+                                draft["Nombre científico"] || "",
+                              Código: nextCode(
+                                [...p.trees, draft],
+                                draft.Código,
+                              ),
+                            });
                         })
                       }
                     >
@@ -1274,43 +1435,30 @@ function App({ initial }: { initial: Project }) {
           )}
           {tab === 7 && (
             <section>
+              <h2>Documentos del expediente</h2>
               <p>
-                Adjunta el sustento y ambas caras del DNI de cada titular. Si un
-                PDF contiene ambas caras, sepáralas antes de adjuntarlas.
+                Adjunta el sustento y un solo archivo de DNI por titular. Se
+                acepta PDF, JPG o PNG.
               </p>
-              <div className="bar">
-                <select value={kind} onChange={(e) => choose(e.target.value)}>
-                  {kinds(p).map((k) => (
-                    <option value={k} key={k}>
-                      {label(p, k)}
-                    </option>
-                  ))}
-                </select>
-                <Upload
-                  accept=".pdf,.jpg,.jpeg,.png"
-                  run={(f) =>
-                    run(async () =>
-                      patch({
-                        docs: [
-                          ...p.docs,
-                          {
-                            file: f.name,
-                            kind,
-                            data: await dataURL(f),
-                            rotation: 0,
-                          },
-                        ].sort(
-                          (x, y) =>
-                            Number(x.kind.includes(" · ")) -
-                            Number(y.kind.includes(" · ")),
-                        ),
-                      }),
-                    )
-                  }
-                >
-                  Adjuntar PDF o imagen
-                </Upload>
-              </div>
+              {!p.owners.length && (
+                <button onClick={() => go(1)}>Registrar titular</button>
+              )}
+              {kinds(p).map((k) => {
+                const count = p.docs.filter((d) => d.kind === k).length;
+                return (
+                  <div key={k} className="item bar">
+                    <strong>{label(p, k)}</strong>
+                    <span>
+                      {count
+                        ? count === 1
+                          ? "✓ Adjunto"
+                          : count + " archivos conservados"
+                        : "Pendiente"}
+                    </span>
+                    {(!count || !k.startsWith("DNI · ")) && uploadFor(k)}
+                  </div>
+                );
+              })}
               {!!p.originals?.length && (
                 <details>
                   <summary>
@@ -1387,6 +1535,41 @@ function App({ initial }: { initial: Project }) {
               {sections.map(([name, ...names]) => (
                 <details key={name}>
                   <summary>{name}</summary>
+                  {name === "Domicilio y contacto" && p.land.Distrito && (
+                    <button
+                      onClick={() =>
+                        patch({
+                          form01: {
+                            ...p.form01,
+                            "Departamento del titular": p.land.Departamento,
+                            "Provincia del titular": p.land.Provincia,
+                            "Distrito del titular": p.land.Distrito,
+                          },
+                        })
+                      }
+                    >
+                      Usar ubicación del predio
+                    </button>
+                  )}
+                  {name === "Plantación y declaración" && p.land.Distrito && (
+                    <button
+                      onClick={() =>
+                        patch({
+                          form01: {
+                            ...p.form01,
+                            "Lugar y fecha de declaración":
+                              p.land.Distrito +
+                              ", " +
+                              new Date().toLocaleDateString("es-PE", {
+                                dateStyle: "long",
+                              }),
+                          },
+                        })
+                      }
+                    >
+                      Usar distrito del predio y fecha de hoy
+                    </button>
+                  )}
                   <Form
                     names={names}
                     row={p.form01 || {}}
@@ -1516,7 +1699,9 @@ function App({ initial }: { initial: Project }) {
                       )
                         throw Error("Copia inválida");
                       errors(r);
-                      update({ ...r, id: crypto.randomUUID() });
+                      update(
+                        normalizeDocuments({ ...r, id: crypto.randomUUID() }),
+                      );
                       go(0);
                     })
                   }
@@ -1542,7 +1727,7 @@ function App({ initial }: { initial: Project }) {
                     {new Date(r.updated).toLocaleDateString()}
                     <button
                       onClick={() => {
-                        update(r);
+                        update(normalizeDocuments(r));
                         go(0);
                       }}
                     >
@@ -1551,7 +1736,7 @@ function App({ initial }: { initial: Project }) {
                     <button
                       onClick={() => {
                         update({
-                          ...r,
+                          ...normalizeDocuments(r),
                           id: crypto.randomUUID(),
                           name: r.name + " (copia)",
                         });

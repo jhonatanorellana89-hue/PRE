@@ -555,3 +555,19 @@ li {
   max-width: 100%;
   width: 100%;
 }
+.quick {
+  background: #edf6ef;
+  border-radius: 10px;
+  padding: 10px;
+  align-items: center;
+}
+.quick label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.quick input[type="checkbox"] {
+  width: 18px;
+  margin: 0;
+  accent-color: #176448;
+}

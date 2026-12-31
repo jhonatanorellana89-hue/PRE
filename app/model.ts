@@ -1,0 +1,64 @@
+import proj4 from 'proj4'
+import {kinks} from '@turf/kinks'
+import {booleanPointInPolygon as inside} from '@turf/boolean-point-in-polygon'
+export type Row=Record<string,string>
+export const fields=[
+['Nombres y apellidos','DNI','RUC','Domicilio','Teléfono','Correo','Condición'],
+['Predio','Departamento','Provincia','Distrito','Centro poblado','Sector','Superficie predio (ha)','Documento de propiedad o posesión','Observaciones'],
+['Año','Especies','Individuos','Distanciamiento','Finalidad','Observaciones'],
+['Código','Nombre común','Nombre científico','DAP (cm)','Altura comercial (m)','Altura total (m)','Este','Norte','Zona','Estado','Volumen (m³)','Observaciones'],
+['Este','Norte','Vertice','Titular','Observaciones'],
+['Responsable técnico','CIP','Registro de regente','Fecha','Número inicial'],
+]
+export const blank=(config={})=>({id:crypto.randomUUID(),name:'Nuevo expediente',zone:'18',owners:[] as Row[],land:{} as Row,plant:{} as Row,trees:[] as Row,points:[] as Row,docs:[] as {kind:string,file:string,data:string,rotation:number}[],profile:{Fecha:new Date().toLocaleDateString('es-PE'),'Número inicial':'1',...config} as Row,logo:'',size:'a4',orientation:'landscape',factor:'0.65',height:'Altura comercial (m)',font:'12',position:'Superior derecha',updated:Date.now()})
+export type Project=ReturnType<typeof blank>
+export const num=(x:string)=>Number(String(x||'').trim().replace(',','.'))
+export const xy=(r:Row)=>[num(r.Este),num(r.Norte)]
+export const crs=(z:string)=>'+proj=utm +zone='+z+' +south +datum=WGS84 +units=m +no_defs'
+export const ll=(p:number[],z:string)=>proj4(crs(z),'EPSG:4326',p)
+export function valid(r:Row,z:string){
+ const [x,y]=xy(r)
+ return x>=100000&&x<=900000&&y>=1000000&&y<=10000000&&Math.abs(ll([x,y],z)[0]-(6*Number(z)-183))<=3.00001&&(!r.Zona||r.Zona.toUpperCase().replace(/S$/,'')===z)
+}
+export const key=(s:string)=>String(s||'').trim().toUpperCase()
+export function check(rows:Row[],z:string,trees:boolean){
+ const seen=new Set(),coords=new Set()
+ for(const [i,r] of rows.entries()){
+ const id=key(trees?r.Código:r.Vertice)
+ if(!valid(r,z))return 'Coordenadas o zona incorrectas en fila '+(i+1)
+ if(!id||seen.has(id))return 'Código vacío o repetido en fila '+(i+1)
+ if(!trees&&coords.has(String(xy(r))))return 'Vértice repetido en fila '+(i+1)
+ if(trees&&(!key(r['Nombre común'])||fields[3].slice(3,6).concat('Volumen (m³)').some(k=>r[k]&&!(num(r[k])>=0))))return 'Especie o mediciones inválidas en fila '+(i+1)
+ seen.add(id);coords.add(String(xy(r)))
+ }return ''
+}
+export const color=(i:number)=>['#107457','#cc641e','#315bb0','#992f85','#918024','#12758e'][i]||'hsl('+i*137.5+',65%,38%)'
+export function analyze(p:Project){
+ const pts=p.points.map(xy),ring=pts.concat(pts.slice(0,1)),polygon={type:'Polygon' as const,coordinates:[ring]}
+ let area=0,length=0
+ pts.forEach(([x,y],i)=>{const [a,b]=ring[i+1];area+=(x-pts[0][0])*(b-pts[0][1])-(y-pts[0][1])*(a-pts[0][0]);length+=Math.hypot(x-a,y-b)})
+ area=Math.abs(area/2)
+ const ok=pts.length>=3&&!check(p.points,p.zone,false)&&area>0&&!kinks(polygon).features.length
+ const outside=ok?p.trees.filter(t=>!inside(xy(t),polygon)):[]
+ const species=[...new Set(p.trees.map(t=>t['Nombre común']))]
+ const summary=species.map(s=>[s,String(p.trees.filter(t=>t['Nombre común']===s).length)])
+ return {pts,ring,area,length,ok,outside,species,summary,ha:(area/10000).toFixed(4)}
+}
+export function volume(p:Project,t:Row){
+ const h=num(t[p.height]),d=num(t['DAP (cm)'])
+ return t['Volumen (m³)']||(h&&d?(Math.PI*(d/200)**2*h*num(p.factor)).toFixed(4):'')
+}
+export const kinds=(p:Project)=>['Propiedad o posesión',...p.owners.flatMap((o,i)=>['Anverso','Reverso'].map(side=>side+' · '+o.id))]
+export function errors(p:Project){
+ const a=analyze(p)
+ return [!p.name.trim()&&'Falta proyecto',(!p.owners.length||p.owners.some(o=>!key(o[fields[0][0]])||!/^\d{8}$/.test(o.DNI)||o.RUC&&!/^\d{11}$/.test(o.RUC)))&&'Revise titulares, DNI y RUC',
+ ...fields[1].slice(0,4).concat(fields[1][7]).filter(k=>!key(p.land[k])).map(k=>'Falta '+k),
+ !(num(p.land[fields[1][6]])>=a.area/10000)&&'Revise superficie del predio',
+ ...fields[2].slice(0,5).filter(k=>!key(p.plant[k])).map(k=>'Falta '+k),
+ (!p.trees.length||num(p.plant.Individuos)!==p.trees.length||a.summary.reduce((s,x)=>s+Number(x[1]),0)!==p.trees.length)&&'Revise el total de individuos',
+ check(p.trees,p.zone,true),check(p.points,p.zone,false),!a.ok&&'Polígono incompleto o inválido',
+ !(num(p.factor)>0&&num(p.factor)<=1)&&'Factor fuera de rango',
+ !(+p.font>=6&&+p.font<=30)&&'Tamaño de folio inválido',
+ ...kinds(p).filter(k=>!p.docs.some(d=>d.kind===k)).map(k=>'Falta '+label(p,k))].filter(Boolean)
+}
+export function label(p:Project,k:string){const [s,id]=k.split(' · ');return id?s+' · '+(p.owners.find(o=>o.id===id)?.['Nombres y apellidos']||'Titular '+(1+p.owners.findIndex(o=>o.id===id))):s}

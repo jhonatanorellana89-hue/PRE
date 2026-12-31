@@ -1,0 +1,48 @@
+# SISPLAN FORESTAL
+
+[Aplicación publicada](https://jhonatanorellana89-hue.github.io/PRE/) · [Despliegues](https://github.com/jhonatanorellana89-hue/PRE/actions/workflows/deploy.yml)
+
+Sistema de registro de plantaciones forestales en Perú. La versión web conserva intacto el archivo Python `ORELLANA` y adapta su tabla Este, Norte, Vertice, Titular y Observaciones, cierre de anillo, exportación de puntos y polígonos y transformación a WGS 84.
+
+## Primer uso y seguridad
+
+1. Abrir la URL en Chrome o Edge con conexión. Esperar la primera carga completa y volver a abrir. Desde el menú del navegador elegir Instalar aplicación o Añadir a pantalla de inicio. Para comprobar la disponibilidad local, desactivar la red y recargar.
+2. Usar Nuevo expediente, agregar titulares y llenar predio y plantación. El área total del predio se declara en ha. La superficie plantada se calcula por coordenadas planas UTM. Cada expediente representa un polígono simple de plantación.
+3. En Censo o Información geográfica elegir 17S, 18S o 19S **antes** de ingresar datos. Confirmar el datum y la zona con la fuente original. Una pareja numérica UTM no identifica por sí sola la zona. La zona se bloquea mientras existan filas. Descargar la plantilla XLSX para conocer el orden y los encabezados. También se acepta CSV o una tabla pegada. Las filas se agregan a las existentes.
+4. Para SHP comprimir .shp, .shx, .dbf y .prj en un ZIP. Para KML, KMZ y GeoJSON usar longitud y latitud WGS 84. Importar puntos en Censo y un polígono sin huecos o vértices ordenados en Información geográfica. Editar los vértices en la tabla. Revisar los avisos de árboles exteriores. En Configuración verificar el factor de forma y el tipo de altura. El valor inicial 0,65 es ilustrativo. Un volumen manual prevalece sobre la fórmula.
+5. Completar el membrete y revisar PDF o PNG en Planos. Se pueden agregar vías y centros poblados como GeoJSON FeatureCollection con LineString y Point, propiedad name o nombre. La vista usa los elementos dentro del encuadre. Los límites administrativos son orientativos y se consultan en el primer vértice. Verificar los datos políticos y la legibilidad de etiquetas en censos densos antes de imprimir al 100 %.
+6. En Documentos adjuntar el sustento y cada cara del DNI por separado. Usar PDF sin contraseña o JPEG/PNG. Revisar el orden dentro de cada bloque y las rotaciones. La salida reúne registro, censo, tres planos, sustento y DNI. La franja adicional del folio conserva el espacio del contenido, por lo que el tamaño final de página aumenta. El formato de registro **es provisional**. No se ha homologado ante ninguna autoridad. Para reproducir el formato oficial hace falta el modelo original y adaptar la función report en app/pdf.ts.
+7. Revisar Vista previa y PDF. El indicador del panel mide pasos iniciados. La validación final se realiza al exportar. Si el navegador móvil no presenta PDF incrustados, descargar y abrir en un lector.
+
+El almacenamiento IndexedDB pertenece al dispositivo, navegador, perfil y origen. No hay cuentas, sincronización ni servidor de expedientes. Evitar navegación privada y equipos compartidos. Borrar datos del sitio puede eliminar todos los registros. Las aplicaciones del mismo origen pueden compartir acceso al almacenamiento. Usar un perfil protegido y mantener bajo control los demás sitios del mismo dominio.
+
+**Crear copia** guarda el expediente activo, incluidos originales retirados, en un archivo .sisplan sin cifrar. Protegerlo como información confidencial. En Historial, Restaurar copia crea un expediente independiente. Usar este intercambio para cambiar de navegador, pasar de la web al ejecutable o migrar de equipo. No subir archivos personales al repositorio, incidencias o registros de pruebas.
+
+## Desarrollo, publicación y actualizaciones
+
+Requiere Node.js 24 y pnpm 11.25.0. Desde la raíz del clon de main ejecutar
+
+```sh
+pnpm install --frozen-lockfile
+pnpm dev
+pnpm exec tsc
+pnpm build
+pnpm exec vite preview --port 4180
+```
+
+Con la vista previa abierta, ejecutar en otra terminal `pnpm test`. Usar CHROME para indicar la ruta del navegador Chromium y URL para probar una publicación distinta. La prueba genera datos ficticios en un perfil temporal y escribe /tmp/test.pdf en Linux. Revisar con pdftotext -layout. El código fuente está en app/. Vite usa /PRE/ y el servicio de caché incluye el paquete y los recursos locales. Cerrar todas las pestañas de la versión anterior y volver a abrir con conexión para actualizar.
+
+Hacer cambios en app/, ejecutar las pruebas, confirmar solo código y recursos públicos y enviar a main. El workflow .github/workflows/deploy.yml compila y publica dist automáticamente. Para un despliegue exclusivamente por Actions, seleccionar **Settings → Pages → Build and deployment → Source → GitHub Actions** y verificar que Actions esté permitido. Si sigue activa la publicación desde main / (root), también se ejecutará el despliegue de rama. Mientras coexistan ambos, actualizar la copia estática de la raíz con `node sync-pages.mjs` después de compilar y antes del commit. Revisar el diff, confirmar y ejecutar `git push origin main`. Verificar ambas ejecuciones y la URL. Usar Run workflow para repetir el despliegue. No editar los archivos compilados a mano.
+
+## Windows x64
+
+El ejecutable independiente incluye dist, inicia un servidor solo en 127.0.0.1:43876 y abre el navegador predeterminado. Mantener la consola abierta durante el uso. Cerrar con Ctrl+C. El instalador por usuario agrega accesos directos y un desinstalador en %LOCALAPPDATA%\\SISPLAN. Los binarios no tienen firma digital. Windows puede mostrar una advertencia. Verificar procedencia y suma SHA-256 antes de usarlos. Para recompilar con Go y NSIS desde Linux después de pnpm build
+
+```sh
+GOOS=windows GOARCH=amd64 go build -ldflags="-s -w" -o ../SISPLAN.exe windows.go
+makensis installer.nsi
+```
+
+## Fuentes
+
+React, TypeScript, CSS adaptable, Leaflet, Proj4js, Turf, ExcelJS, jsPDF, PDF-lib y Workbox. Los límites de app/peru.json proceden de [juaneladio/peru-geojson](https://github.com/juaneladio/peru-geojson) bajo MPL 2.0 (app/public/LICENSE.txt). Se conservaron geometrías simplificadas y nombres de los tres niveles, excluyendo registros sin geometría. No constituyen una delimitación catastral.

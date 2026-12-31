@@ -21,6 +21,7 @@ jobs:
           node-version: 24
       - uses: pnpm/action-setup@v4
       - run: pnpm install --frozen-lockfile
+      - run: pnpm exec tsc
       - run: npm run build
       - uses: actions/configure-pages@v5
         with:

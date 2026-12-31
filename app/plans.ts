@@ -1,5 +1,15 @@
 import proj4 from "proj4";
-import { crs, analyze, color, ll, xy, type Project } from "./model";
+import {
+  visibleRefs,
+  parcelStats,
+  landArea,
+  crs,
+  analyze,
+  color,
+  ll,
+  xy,
+  type Project,
+} from "./model";
 import { booleanPointInPolygon as inside } from "@turf/boolean-point-in-polygon";
 import borders from "./peru.json";
 import { jsPDF } from "jspdf";
@@ -141,7 +151,8 @@ export async function plan(p: Project) {
   });
   const centroid = [origin[0] + sx / (3 * twice), origin[1] + sy / (3 * twice)];
   const center = ll(centroid, p.zone);
-  const refs = (p.references || []).map((r) => ({
+  const parcel = parcelStats(p);
+  const refs = visibleRefs(p).map((r) => ({
     ...r,
     utm: r.locations.map((v) => proj4("EPSG:4326", crs(p.zone), v.slice(0, 2))),
   }));
@@ -184,14 +195,23 @@ export async function plan(p: Project) {
     clip(x + 0.25, y + 9.2, w - 0.5, h - 20);
     for (const ref of refs) {
       const path = ref.utm.map(pt);
-      if (ref.parcel)
-        line(
+      if (ref.parcel) {
+        c.beginPath();
+        for (const ring of [
           path,
-          ref.subject ? "#5b6974" : "#929f9d",
-          ref.subject ? 0.65 : 0.25,
-          ref.subject ? "#d8dedf" : "#f7f6f0",
-        );
-      else if (path.length === 1) dot(path[0][0], path[0][1], 1.3, "#a74d38");
+          ...(ref.holes || []).map((h) =>
+            h.map((v) => pt(proj4("EPSG:4326", crs(p.zone), v.slice(0, 2)))),
+          ),
+        ]) {
+          ring.forEach(([u, v], j) => (j ? c.lineTo(u, v) : c.moveTo(u, v)));
+          c.closePath();
+        }
+        c.fillStyle = ref.subject ? "#d8dedf" : "#f7f6f0aa";
+        c.fill("evenodd");
+        c.strokeStyle = ref.subject ? "#5b6974" : "#929f9d";
+        c.lineWidth = ref.subject ? 0.65 : 0.25;
+        c.stroke();
+      } else if (path.length === 1) dot(path[0][0], path[0][1], 1.3, "#a74d38");
       else line(path, "#bd8952", 0.58);
       const [u, v, z, q] = extent(path);
       if (!ref.subject)
@@ -316,6 +336,13 @@ export async function plan(p: Project) {
       );
       box(tx - 24, ty - 3.5, 48, 7, "#fff8d9");
       bold("PLANTACIÓN  ·  " + a.ha + " ha", tx - 22, ty + 1, 2.6, 44);
+    }
+    if (parcel && !detail) {
+      const [east, north] = pt(parcel.center);
+      dot(east, north, 2.1, "#3044a8");
+      const labelX = east > x + w / 2 ? east - 34 : east + 3;
+      box(labelX, north - 7, 31, 6, "#fff");
+      bold("Centroide del predio", labelX + 1, north - 3, 2.6, 29, "#3044a8");
     }
     const [lng, lat] = ll([cx, cy], p.zone),
       [e, n] = proj4("EPSG:4326", crs(p.zone), [lng, lat + 0.001]);
@@ -522,13 +549,27 @@ export async function plan(p: Project) {
     [p.land.Departamento, p.land.Provincia, p.land.Distrito]
       .filter(Boolean)
       .join(" / "),
-    "Área: " + a.ha + " ha    ·    " + a.area.toFixed(2) + " m²",
-    "Perímetro: " + a.length.toFixed(2) + " m",
+    (p.land["Superficie predio (ha)"]
+      ? "Predio declarado: " + landArea(p) + " ha"
+      : "Predio") +
+      (parcel
+        ? "   ·   Polígono: " + parcel.ha + " ha"
+        : p.land["Superficie predio (ha)"]
+          ? ""
+          : " sin área"),
+    "Plantación: " +
+      a.ha +
+      " ha    ·    Perímetro: " +
+      a.length.toFixed(2) +
+      " m",
   ]);
   block(a1, a2 - a1, "REFERENCIA ESPACIAL", [
     "WGS 84   /   UTM " + p.zone + "S",
-    "Centroide E: " + centroid[0].toFixed(3),
-    "Centroide N: " + centroid[1].toFixed(3),
+    parcel
+      ? "Centroide predio: " +
+        parcel.center.map((v) => v.toFixed(1)).join(" / ")
+      : "Centroide predio: sin polígono",
+    "Centroide plantación: " + centroid.map((v) => v.toFixed(1)).join(" / "),
     "Ubicación  1 : " + general,
     "Detalle  1 : " + scale,
   ]);
@@ -579,51 +620,4 @@ export async function plan(p: Project) {
   );
   pdf.addImage(canvas.toDataURL("image/jpeg", 0.96), "JPEG", 0, 0, W, H);
   return { canvas, pdf };
-}
-
-export function references(g: any) {
-  if (
-    g.type !== "FeatureCollection" ||
-    (g.crs && !/(4326|CRS84)$/i.test(g.crs.properties?.name))
-  )
-    throw Error("Use GeoJSON WGS84");
-  return g.features.map((f: any) => {
-    const { type, coordinates } = f.geometry;
-    if (!["Point", "LineString", "Polygon"].includes(type))
-      throw Error("Se requieren puntos, líneas o polígonos simples");
-    const locations: number[][] =
-      type === "Point"
-        ? [coordinates]
-        : type === "Polygon"
-          ? coordinates[0]
-          : coordinates;
-    if (
-      type === "Polygon" &&
-      (locations.length < 4 ||
-        locations[0][0] !== locations.at(-1)?.[0] ||
-        locations[0][1] !== locations.at(-1)?.[1])
-    )
-      throw Error("El polígono del predio debe estar cerrado");
-    if (type === "Polygon" && coordinates.length !== 1)
-      throw Error("El predio debe ser un polígono sin huecos");
-    if (
-      !locations.length ||
-      locations.some(
-        ([lon, lat]) =>
-          !Number.isFinite(lon) ||
-          !Number.isFinite(lat) ||
-          lon < -84 ||
-          lon > -66 ||
-          lat < -21 ||
-          lat > 1,
-      )
-    )
-      throw Error("Revise las coordenadas geográficas");
-    return {
-      name: String(f.properties?.name || f.properties?.nombre || ""),
-      locations,
-      parcel: type === "Polygon",
-      subject: type === "Polygon" && f.properties?.predio === true,
-    };
-  });
 }

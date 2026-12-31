@@ -75,6 +75,10 @@ export const blank = (config = {}) => ({
     locations: number[][];
     parcel?: boolean;
     subject?: boolean;
+    layer?: string;
+    hidden?: boolean;
+    uid?: string;
+    holes?: number[][][];
   }[],
   originals: [] as { file: string; data: string }[],
   logo: "",
@@ -213,14 +217,11 @@ export function errors(p: Project) {
       .concat(fields[1][7])
       .filter((k) => !key(p.land[k]))
       .map((k) => "Falta " + k),
-    !(num(p.land[fields[1][6]]) >= a.area / 10000) &&
-      "Revise superficie del predio",
-    ...fields[2]
-      .slice(0, 5)
+    !(num(landArea(p)) >= Number(a.ha)) && "Revise superficie del predio",
+    ...["Año", "Distanciamiento", "Finalidad"]
       .filter((k) => !key(p.plant[k]))
       .map((k) => "Falta " + k),
     (!p.trees.length ||
-      num(p.plant.Individuos) !== p.trees.length ||
       a.summary.reduce((s, x) => s + Number(x[1]), 0) !== p.trees.length) &&
       "Revise el total de individuos",
     check(p.trees, p.zone, true),
@@ -297,3 +298,56 @@ export const auditHeader = [
   "Norte ajustado",
   "Cambio (m)",
 ];
+
+export type Reference = Project["references"][number];
+export const visibleRefs = (p: Project) =>
+  (p.references || []).filter((r) => !r.hidden);
+export function parcelStats(p: Project) {
+  const selected = visibleRefs(p).filter((r) => r.parcel && r.subject);
+  if (!selected.length) return null;
+  let area = 0,
+    east = 0,
+    north = 0;
+  for (const ref of selected) {
+    for (const [j, coords] of [ref.locations, ...(ref.holes || [])].entries()) {
+      const ring = coords.map((point) =>
+        proj4("EPSG:4326", crs(p.zone), point.slice(0, 2)),
+      );
+      if (
+        ring.length < 4 ||
+        kinks({ type: "Polygon", coordinates: [ring] }).features.length
+      )
+        return null;
+      const [ox, oy] = ring[0];
+      let cross = 0,
+        x = 0,
+        y = 0;
+      for (let i = 1; i < ring.length; i++) {
+        const a = ring[i - 1][0] - ox,
+          b = ring[i - 1][1] - oy,
+          c = ring[i][0] - ox,
+          d = ring[i][1] - oy;
+        const k = a * d - b * c;
+        cross += k;
+        x += (a + c) * k;
+        y += (b + d) * k;
+      }
+      if (!cross) return null;
+      const weight = (Math.abs(cross) / 2) * (j ? -1 : 1);
+      area += weight;
+      east += weight * (ox + x / (3 * cross));
+      north += weight * (oy + y / (3 * cross));
+    }
+  }
+  if (!(area > 0)) return null;
+  const center = [east / area, north / area];
+  return {
+    area,
+    ha: (area / 10000).toFixed(4),
+    center,
+    position: ll(center, p.zone),
+  };
+}
+export function landArea(p: Project) {
+  return p.land[fields[1][6]]?.trim() || parcelStats(p)?.ha || "";
+}

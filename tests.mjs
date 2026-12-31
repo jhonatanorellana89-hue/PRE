@@ -46,8 +46,7 @@ try {
   };
   p.plant = {
     Año: "2020",
-    Especies: "Pino",
-    Individuos: "1",
+
     Distanciamiento: "3",
     Finalidad: "Prueba",
   };
@@ -71,7 +70,9 @@ try {
     {
       Código: "A1",
       Este: "500103",
-      Norte: "8800050",
+      Norte: "8800050.7",
+      Estado: "Sano",
+      Observaciones: "No imprimir",
       Zona: "18S",
       "Nombre común": "Pino",
       "DAP (cm)": "40",
@@ -92,12 +93,34 @@ try {
     buffer: Buffer.from(JSON.stringify(p)),
   });
   await tab.getByText("1.0000 ha", { exact: true }).waitFor();
+  await click("Plantación");
+  assert.equal(await tab.getByLabel("Individuos", { exact: true }).count(), 0);
+  await click("Predio");
+  const loc = (k) =>
+    tab
+      .locator("label")
+      .filter({ hasText: new RegExp("^" + k) })
+      .locator("select");
+  await loc("Departamento").selectOption("CUSCO");
+  assert.equal(await loc("Provincia").inputValue(), "");
+  assert.equal(await loc("Distrito").isDisabled(), true);
+  await loc("Provincia").selectOption("LA CONVENCIÓN");
+  await loc("Distrito").selectOption("PICHARI");
+  await loc("Provincia").selectOption("CUSCO");
+  assert.equal(await loc("Distrito").inputValue(), "");
+  assert.equal(
+    await loc("Distrito").locator("option[value=PICHARI]").count(),
+    0,
+  );
+  await loc("Departamento").selectOption("JUNÍN");
+  await loc("Provincia").selectOption("CHANCHAMAYO");
+  await loc("Distrito").selectOption("PERENÉ");
   await click("Planos");
   await click("Alinear al límite");
   const adjusted = JSON.parse(await download("Crear copia")).trees[0];
   assert.equal(adjusted.originalE, "500103");
   assert.equal(adjusted.Este, "500100");
-  assert.equal(adjusted.Norte, "8800050");
+  assert.equal(adjusted.Norte, "8800050.7");
   assert.equal(await tab.getByText("Alinear al límite").count(), 0);
   await tab.getByText(/Coordenadas ajustadas/).click();
   await click("Restaurar original");
@@ -106,6 +129,31 @@ try {
     "500103",
   );
   await click("Alinear al límite");
+  await click("Ver");
+  const overlay = tab.locator(".viewer img.leaflet-image-layer");
+  await overlay.waitFor();
+  const fit = async () => {
+    const image = await overlay.boundingBox(),
+      box = await tab.locator(".viewer").boundingBox();
+    assert(
+      image.x >= box.x &&
+        image.y >= box.y &&
+        image.width <= box.width &&
+        image.height <= box.height,
+    );
+    return image.width;
+  };
+  const w = await fit();
+  await tab.locator(".viewer .leaflet-control-zoom-in").click();
+  await tab.waitForTimeout(450);
+  assert((await overlay.boundingBox()).width > w);
+  await click("Ajustar a pantalla");
+  await fit();
+  await tab.setViewportSize({ width: 375, height: 812 });
+  await tab.waitForTimeout(450);
+  await fit();
+  await click("Cerrar");
+  await tab.setViewportSize({ width: 1360, height: 900 });
   const sheet = await download("PDF");
   assert.equal((await PDFDocument.load(sheet)).getPageCount(), 1);
   await fs.writeFile("/tmp/sheet.pdf", sheet);
@@ -135,10 +183,25 @@ try {
       mimeType: "application/octet-stream",
     });
   }
+  const layers = tab.locator("input[type=file][multiple]");
+  await layers.setInputFiles(files[3]);
+  await tab.getByLabel("Predio principal").selectOption({ index: 1 });
+  await tab.getByText(/Área del polígono del predio: 1.0000 ha/).waitFor();
+  await layers.setInputFiles(files[1]);
+  assert.equal(await tab.getByText("Retirar capa", { exact: true }).count(), 3);
+  await tab.getByText("Retirar capa", { exact: true }).last().click();
+  for (const checkbox of await tab
+    .locator(".layers input[type=checkbox]")
+    .all())
+    await checkbox.uncheck();
+  assert.equal(await tab.getByLabel("Predio principal").count(), 0);
+  console.log(
+    "Ubigeo, vista completa y zoom, SHP, GeoJSON y centroide correctos",
+  );
   for (const file of files) {
     await click("Nuevo expediente");
     await click("Información geográfica");
-    await tab.locator("input[type=file]").setInputFiles(file);
+    await tab.locator("input[type=file]:not([multiple])").setInputFiles(file);
     await tab.getByText("4 vértices").waitFor();
     console.log("Reimportado", file.name);
   }

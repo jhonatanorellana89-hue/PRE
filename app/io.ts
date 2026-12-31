@@ -36,7 +36,10 @@ export const dataURL = (file: Blob) =>
   });
 export const rows = (p: Project, t: boolean) =>
   t
-    ? p.trees.map((r) => ({ ...r, "Volumen (m³)": volume(p, r) }) as Row)
+    ? p.trees.map(
+        (r) =>
+          ({ ...r, Observaciones: "", "Volumen (m³)": volume(p, r) }) as Row,
+      )
     : p.points;
 export async function excel(p: Project, t: boolean, empty = false) {
   const book = new ExcelJS.Workbook(),
@@ -91,8 +94,10 @@ export function table(matrix: string[][], trees: boolean, z: string) {
             r[head ? headers.indexOf(normalize(k)) : j] ?? "",
           ).trim()),
       );
-      if (trees) row.Zona ||= z + "S";
-      else row.Vertice ||= "V" + (i + 1);
+      if (trees) {
+        row.Zona ||= z + "S";
+        row.Observaciones = "";
+      } else row.Vertice ||= "V" + (i + 1);
       return row;
     });
 }
@@ -211,6 +216,7 @@ export async function read(f: File, t: boolean, z: string) {
         if (t) {
           r.Código ||= a.name || "A" + (result.length + 1);
           r.Zona = z + "S";
+          r.Observaciones = "";
           r["Nombre común"] ||= "Sin identificar";
         } else if (b.type === "Polygon") r.Vertice = "V" + (result.length + 1);
         else r.Vertice ||= a.name || "V" + (result.length + 1);

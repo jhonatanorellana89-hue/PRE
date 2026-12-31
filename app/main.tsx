@@ -48,8 +48,12 @@ import {
 } from "./model";
 import { save, read, excel, spatial, dataURL, csv } from "./io";
 import { consolidate, report } from "./pdf";
-import { references, plan, titles } from "./plans";
+import { plan, titles } from "./plans";
 import { registro, excel01, sections, checks } from "./registro";
+import { Preview } from "./Preview";
+import { loadLayers } from "./layers";
+import { type Reference, visibleRefs, parcelStats, landArea } from "./model";
+import catalog from "./ubigeo.json";
 import "./style.css";
 const tabs = [
   "Panel principal",
@@ -78,8 +82,16 @@ const icons = [
   Settings,
 ];
 const root = createRoot(document.getElementById("root")!);
-function MapView({ p }: { p: Project }) {
+function MapView({
+  p,
+  choose,
+}: {
+  p: Project;
+  choose?: (index: number) => void;
+}) {
   const ref = useRef<HTMLDivElement>(null);
+  const pick = useRef(choose);
+  pick.current = choose;
   useEffect(() => {
     const map = L.map(ref.current!, {
       attributionControl: false,
@@ -90,9 +102,61 @@ function MapView({ p }: { p: Project }) {
     const a = analyze(p),
       group = L.featureGroup().addTo(map);
     const point = (r: Row) => ll(xy(r), p.zone).reverse() as [number, number];
+    const layers = L.featureGroup().addTo(map);
+    const latlng = ([x, y]: number[]) => [y, x] as [number, number];
+    const parcel = parcelStats(p);
+    const items = p.references || [];
+    const colors = Array.from(new Set(items.map((r) => r.layer)));
+    items.forEach((r, i) => {
+      if (r.hidden) return;
+      const path = r.locations.map(latlng);
+      const style = {
+        color: r.subject
+          ? "#3449a5"
+          : ["#7b6b57", "#8f4988", "#357dab", "#a7682b"][
+              colors.indexOf(r.layer) % 4
+            ],
+        weight: r.subject ? 3 : 1.5,
+        fillOpacity: r.subject ? 0.18 : 0.07,
+      };
+      const layer = r.parcel
+        ? L.polygon([path, ...(r.holes || []).map((h) => h.map(latlng))], style)
+        : path.length === 1
+          ? L.circleMarker(path[0], { ...style, radius: 5 })
+          : L.polyline(path, style);
+      const title = document.createElement("span");
+      title.textContent =
+        (r.name || "Referencia") +
+        (choose && r.parcel ? " · Seleccionar predio" : "");
+      layer.bindTooltip(title).addTo(layers);
+      if (choose && r.parcel) layer.on("click", () => pick.current?.(i));
+    });
+    if (parcel) {
+      L.circleMarker(latlng(parcel.position), {
+        radius: 7,
+        color: "#fff",
+        fillColor: "#3044a8",
+        fillOpacity: 1,
+      })
+        .bindTooltip("Centroide del predio", {
+          permanent: true,
+          direction: "bottom",
+        })
+        .addTo(group);
+      items
+        .filter((r) => r.subject && !r.hidden)
+        .forEach((r) =>
+          L.polyline(r.locations.map(latlng), {
+            interactive: false,
+            weight: 2,
+            color: "#3449a5",
+          }).addTo(group),
+        );
+    }
     if (a.ok)
       L.polygon(p.points.map(point), {
         color: "#147755",
+        interactive: false,
         fillOpacity: 0.16,
       }).addTo(group);
     for (const v of [...p.points, ...p.trees]) {
@@ -112,23 +176,83 @@ function MapView({ p }: { p: Project }) {
         .bindTooltip(el, { permanent: true, direction: "right" })
         .addTo(group);
     }
+    const all = layers.getBounds().extend(group.getBounds());
+    if (choose && all.isValid()) {
+      const ctl = new L.Control({ position: "topright" });
+      ctl.onAdd = () => {
+        const el = L.DomUtil.create("button");
+        el.textContent = "Ver todas las capas";
+        L.DomEvent.disableClickPropagation(el);
+        el.onclick = () =>
+          map.fitBounds(all, { padding: [20, 20], maxZoom: 19 });
+        return el;
+      };
+      ctl.addTo(map);
+    }
     if (group.getBounds().isValid())
       map.fitBounds(group.getBounds(), { padding: [42, 42], maxZoom: 19 });
+    else if (all.isValid())
+      map.fitBounds(all, { padding: [20, 20], maxZoom: 19 });
     else map.setView([-10, -75], 5);
     return () => {
       map.remove();
     };
-  }, [p.points, p.trees, p.zone]);
+  }, [p.points, p.trees, p.zone, p.references]);
   return (
     <div className="map">
       <div ref={ref} />
-      {!p.points.length && !p.trees.length && (
+      {!p.points.length && !p.trees.length && !visibleRefs(p).length && (
         <strong>
           Agrega vértices o importa una capa para visualizar el mapa
         </strong>
       )}
       <small>WGS 84 · UTM {p.zone}S</small>
     </div>
+  );
+}
+const ubigeo = catalog as Record<string, Record<string, string[]>>;
+const norm = (v: string) =>
+  String(v || "")
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .trim()
+    .toUpperCase();
+function locationInput(k: string, row: Row, change: (r: Row) => void) {
+  const found = k.match(/^(Departamento|Provincia|Distrito)(.*)$/);
+  if (!found) return null;
+  const keys = ["Departamento", "Provincia", "Distrito"].map(
+    (v) => v + found[2],
+  );
+  const i = keys.indexOf(k);
+  const match = (opts: string[], v: string) =>
+    opts.find((s) => norm(s) === norm(v)) || "";
+  const departments = Object.keys(ubigeo),
+    provinces = ubigeo[match(departments, row[keys[0]])] || {};
+  const names = Object.keys(provinces);
+  const options = [
+    departments,
+    names,
+    provinces[match(names, row[keys[1]])] || [],
+  ][i];
+  const value = match(options, row[k]) || row[k] || "";
+  return (
+    <select
+      disabled={!options.length}
+      value={value}
+      onChange={(e) => {
+        const next = { ...row, [k]: e.target.value };
+        for (const sub of keys.slice(i + 1)) next[sub] = "";
+        change(next);
+      }}
+    >
+      <option value="">Seleccionar</option>
+      {!!value && !options.includes(value) && (
+        <option value={value}>{value} (guardado)</option>
+      )}
+      {options.map((v) => (
+        <option key={v}>{v}</option>
+      ))}
+    </select>
   );
 }
 function Form({
@@ -145,10 +269,12 @@ function Form({
       {names.map((k) => (
         <label key={k}>
           {k}
-          <input
-            value={row[k] || ""}
-            onChange={(e) => change({ ...row, [k]: e.target.value })}
-          />
+          {locationInput(k, row, change) ?? (
+            <input
+              value={row[k] || ""}
+              onChange={(e) => change({ ...row, [k]: e.target.value })}
+            />
+          )}
         </label>
       ))}
     </div>
@@ -192,13 +318,14 @@ function App({ initial }: { initial: Project }) {
     [index, at] = useState(-1),
     [history, list] = useState<Project[]>([]),
     [preview, view] = useState(""),
+    [sheet, showSheet] = useState(""),
     [paste, input] = useState(""),
     [kind, choose] = useState(kinds(p)[0]);
   const a = analyze(p),
     issues = errors(p),
     tree = tab === 4,
     records = tree ? p.trees : p.points,
-    h = fields[tree ? 3 : 4];
+    h = fields[tree ? 3 : 4].filter((k) => !tree || k !== "Observaciones");
   useEffect(() => {
     let alive = true;
     state("Guardando…");
@@ -241,7 +368,16 @@ function App({ initial }: { initial: Project }) {
     window.scrollTo(0, 0);
   }
   function patch(o: Partial<Project>) {
-    update({ ...p, ...o, updated: Date.now() });
+    const next = { ...p, ...o, updated: Date.now() };
+    if (o.trees || o.plant)
+      next.plant = {
+        ...next.plant,
+        Individuos: String(next.trees.length),
+        Especies: [...new Set(next.trees.map((t) => t["Nombre común"]))].join(
+          ", ",
+        ),
+      };
+    update(next);
     warn("");
   }
   async function run(fn: () => unknown) {
@@ -349,10 +485,143 @@ function App({ initial }: { initial: Project }) {
       ))}
     </div>
   );
+  const selectParcel = (idx: number) => {
+    const target = p.references?.[idx];
+    const references = p.references.map((r, i) => ({
+      ...r,
+      subject:
+        !!target && (idx === i || (!!target.uid && target.uid === r.uid)),
+    }));
+    if (target && !parcelStats({ ...p, references })) {
+      warn("El predio no tiene un polígono válido para calcular el centroide.");
+      return;
+    }
+    patch({ references });
+  };
+  const references = p.references || [];
+  const layerNames = Array.from(
+    new Set(references.map((r) => r.layer || "Referencias")),
+  );
+  const parcel = parcelStats(p);
+  const areas = (
+    <div className="layers">
+      <strong>
+        Área del predio · {landArea(p) ? landArea(p) + " ha" : "Sin registrar"}
+      </strong>
+      {parcel && (
+        <p>
+          Área del polígono del predio: {parcel.ha} ha · Centroide UTM {p.zone}S
+          · E {parcel.center[0].toFixed(3)} / N {parcel.center[1].toFixed(3)}
+        </p>
+      )}
+      {parcel &&
+        p.land[fields[1][6]] &&
+        Math.abs(num(p.land[fields[1][6]]) - Number(parcel.ha)) > 0.00005 && (
+          <p className="alert">
+            La superficie declarada difiere del polígono. Se usa la declarada en
+            el formato y el plano.
+          </p>
+        )}
+      <strong style={{ display: "block" }}>
+        Área de plantación ·{" "}
+        {a.ok ? a.ha + " ha · " + a.area.toFixed(2) + " m²" : "Sin delimitar"}
+      </strong>
+      {a.ok && <span>Perímetro de plantación · {a.length.toFixed(2)} m</span>}
+    </div>
+  );
+  const layers = (
+    <div className="layers">
+      <h3>Capas de referencia</h3>
+      <p>
+        Agrega un ZIP con SHP, DBF, SHX y PRJ, selecciona los archivos juntos o
+        carga GeoJSON. Las capas visibles también se incluyen en el plano.
+      </p>
+      <label className="button">
+        Superponer capas
+        <input
+          hidden
+          multiple
+          type="file"
+          accept=".shp,.shx,.prj,.cpg,.dbf,.zip,.geojson,.json"
+          onChange={(e) => {
+            const files = Array.from(e.target.files || []);
+            e.target.value = "";
+            if (files.length)
+              run(async () =>
+                patch({ references: await loadLayers(files, references) }),
+              );
+          }}
+        />
+      </label>
+      {layerNames.map((name) => {
+        const matches = (r: Reference) => (r.layer || "Referencias") === name;
+        const features = references.filter(matches);
+        return (
+          <div key={name} className="bar item">
+            <label>
+              <input
+                type="checkbox"
+                checked={!features[0].hidden}
+                onChange={(e) =>
+                  patch({
+                    references: references.map((r) =>
+                      matches(r)
+                        ? {
+                            ...r,
+                            hidden: !e.target.checked,
+                            subject: e.target.checked && r.subject,
+                          }
+                        : r,
+                    ),
+                  })
+                }
+              />
+              {name} · {features.length}
+            </label>
+            <button
+              onClick={() =>
+                patch({ references: references.filter((r) => !matches(r)) })
+              }
+            >
+              Retirar capa
+            </button>
+          </div>
+        );
+      })}
+      {references.some((r) => r.parcel && !r.hidden) && (
+        <label>
+          Predio principal
+          <select
+            value={references.findIndex((r) => r.subject)}
+            onChange={(e) => selectParcel(Number(e.target.value))}
+          >
+            <option value="-1">Seleccionar en el mapa o aquí</option>
+            {references.map(
+              (r, i) =>
+                r.parcel &&
+                !r.hidden &&
+                (!i || !r.uid || references[i - 1].uid !== r.uid) && (
+                  <option key={i} value={i}>
+                    {r.name || "Parcela " + (i + 1)} ·{" "}
+                    {r.layer || "Referencias"}
+                  </option>
+                ),
+            )}
+          </select>
+        </label>
+      )}
+      {!parcel && (
+        <p>
+          Selecciona el polígono del predio para calcular su área y centroide.
+        </p>
+      )}
+    </div>
+  );
+
   const indicators = [
     p.owners.length && p.owners.every((o) => o.DNI && o["Nombres y apellidos"]),
     p.land.Predio,
-    p.plant.Individuos,
+    p.plant.Año && p.plant.Finalidad,
     p.trees.length,
     a.ok,
     a.ok && p.trees.length,
@@ -723,23 +992,24 @@ function App({ initial }: { initial: Project }) {
               ) : (
                 <>
                   <Form
-                    names={fields[tab - 1]}
+                    names={fields[tab - 1].filter(
+                      (k) => !["Especies", "Individuos"].includes(k),
+                    )}
                     row={tab === 2 ? p.land : p.plant}
                     change={(r) =>
                       patch(tab === 2 ? { land: r } : { plant: r })
                     }
                   />
-                  <p>
-                    Plantación según perímetro UTM ·{" "}
-                    {a.ok
-                      ? a.ha +
-                        " ha / " +
-                        a.area.toFixed(2) +
-                        " m² / " +
-                        a.length.toFixed(2) +
-                        " m"
-                      : "Sin delimitar"}
-                  </p>
+                  {areas}
+                  {tab === 3 && (
+                    <>
+                      <h3>Datos del censo · {p.trees.length} individuos</h3>
+                      {summary}
+                      <button onClick={() => go(4)}>
+                        Abrir censo forestal
+                      </button>
+                    </>
+                  )}
                 </>
               )}
               <button className="primary" onClick={() => go(tab + 1)}>
@@ -779,17 +1049,9 @@ function App({ initial }: { initial: Project }) {
                 </p>
                 {!tree && (
                   <>
-                    <MapView p={p} />
-                    <p>
-                      {a.ok
-                        ? a.ha +
-                          " ha · " +
-                          a.area.toFixed(2) +
-                          " m² · " +
-                          a.length.toFixed(2) +
-                          " m de perímetro"
-                        : "Registre al menos tres vértices en orden, sin cruces."}
-                    </p>
+                    {layers}
+                    <MapView p={p} choose={selectParcel} />
+                    {areas}
                   </>
                 )}
                 {summary}
@@ -958,58 +1220,9 @@ function App({ initial }: { initial: Project }) {
             <>
               <section>
                 {warning}
-                <h2>Referencias del plano integrado</h2>
-                <p>
-                  GeoJSON WGS 84 con puntos, vías y polígonos de predios. Usa la
-                  propiedad nombre para etiquetar las parcelas y selecciona el
-                  predio principal después de importar. Sin esta capa solo se
-                  muestra el perímetro registrado.
-                </p>
-                <div className="bar">
-                  <Upload
-                    accept=".geojson,.json"
-                    run={(f) =>
-                      run(async () =>
-                        patch({
-                          references: references(JSON.parse(await f.text())),
-                        }),
-                      )
-                    }
-                  >
-                    Cargar referencias GeoJSON
-                  </Upload>
-                  {!!p.references?.length && (
-                    <button onClick={() => patch({ references: [] })}>
-                      Retirar {p.references.length} referencias
-                    </button>
-                  )}
-                </div>
-                {p.references?.some((r) => r.parcel) && (
-                  <label>
-                    Predio principal
-                    <select
-                      value={p.references.findIndex((r) => r.subject)}
-                      onChange={(e) =>
-                        patch({
-                          references: p.references.map((r, i) => ({
-                            ...r,
-                            subject: i === Number(e.target.value),
-                          })),
-                        })
-                      }
-                    >
-                      <option value="-1">Sin destacar</option>
-                      {p.references.map(
-                        (r, i) =>
-                          r.parcel && (
-                            <option key={i} value={i}>
-                              {r.name || "Parcela " + (i + 1)}
-                            </option>
-                          ),
-                      )}
-                    </select>
-                  </label>
-                )}
+                {layers}
+                <MapView p={p} choose={selectParcel} />
+                {areas}
                 <h2>Membrete</h2>
                 {profile}
                 <div className="bar">
@@ -1044,7 +1257,9 @@ function App({ initial }: { initial: Project }) {
                               canvas.toBlob(
                                 (b) =>
                                   b &&
-                                  (f === "Ver" ? show(b) : save(b, s + ".png")),
+                                  (f === "Ver"
+                                    ? showSheet(URL.createObjectURL(b))
+                                    : save(b, s + ".png")),
                               );
                           })
                         }
@@ -1411,6 +1626,15 @@ function App({ initial }: { initial: Project }) {
         </article>
       </main>
       {busy && <div className="overlay">Procesando en este dispositivo…</div>}
+      {sheet && (
+        <Preview
+          src={sheet}
+          close={() => {
+            URL.revokeObjectURL(sheet);
+            showSheet("");
+          }}
+        />
+      )}
       {preview && (
         <div className="overlay">
           <button

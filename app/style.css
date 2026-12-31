@@ -518,3 +518,40 @@ li {
     gap: 0;
   }
 }
+.sheetPreview {
+  position: fixed;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  background: #102f26;
+  z-index: 1300;
+}
+.sheetPreview .bar {
+  justify-content: center;
+  margin: 10px;
+}
+.sheetPreview .viewer {
+  flex: 1;
+  min-height: 0;
+  background: #16362c;
+}
+.layers {
+  margin: 14px 0;
+  background: #f3f7f4;
+  border-radius: 10px;
+  padding: 12px;
+}
+.layers label {
+  overflow-wrap: anywhere;
+}
+.layers input[type="checkbox"] {
+  display: inline;
+  width: auto;
+  margin-right: 8px;
+}
+.layers select,
+.grid select {
+  min-width: 0;
+  max-width: 100%;
+  width: 100%;
+}

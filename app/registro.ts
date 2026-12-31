@@ -2,7 +2,15 @@ import { PDFDocument, StandardFonts, type PDFPage } from "pdf-lib";
 import JSZip from "jszip";
 import template from "./formato01.pdf?url";
 import workbook from "./formato01.xlsx?url";
-import { analyze, fields, num, xy, type Row, type Project } from "./model";
+import {
+  landArea,
+  analyze,
+  fields,
+  num,
+  xy,
+  type Row,
+  type Project,
+} from "./model";
 
 export const sections = [
   [
@@ -112,7 +120,7 @@ function values(p: Project) {
     C18: owners("Teléfono"),
     G18: owners("Correo"),
     C30: l.Predio,
-    F30: l[fields[1][6]],
+    F30: landArea(p),
     H30: l.Departamento,
     J30: l.Provincia,
     M30: l.Distrito,
@@ -138,7 +146,7 @@ function values(p: Project) {
       .map((o) => o["Nombres y apellidos"])
       .join(" / ");
   checks.forEach((k, j) => (cells["A" + (104 + j * 2)] = f[k] ? "X" : ""));
-  const points = a.ok ? a.ring : a.pts;
+  const points = (a.ok ? a.ring : a.pts).map((point) => point.map(Math.round));
   const trees = p.trees.map((t, i) => {
     const hc = num(t["Altura comercial (m)"]),
       d = num(t["DAP (cm)"]) / 100,
@@ -155,8 +163,8 @@ function values(p: Project) {
       d ? String(d) : "",
       String(ff),
       v === null ? "" : v.toFixed(3),
-      ...xy(t).map((n) => String(n)),
-      t.Observaciones || t.Estado || "",
+      ...xy(t).map((n) => n.toFixed(0)),
+      "",
     ];
   });
   const species = a.species.map((s) => {
@@ -173,7 +181,7 @@ function values(p: Project) {
       vols.length
         ? vols.reduce((sum, t) => sum + Number(t[5]), 0).toFixed(3)
         : "",
-      vols.length < set.length ? "Volumen incompleto" : "",
+      "",
     ];
   });
   return { cells, points, trees, species, update };
@@ -250,8 +258,8 @@ export async function registro(p: Project) {
     write(page, p.zone, 123, 968, 139, 983, 10);
     points.slice(start, start + 13).forEach(([x, y], i) => {
       const top = 1031 + 35.55 * i;
-      write(page, x.toFixed(3), 81, top, 135, top + 35, 9);
-      write(page, y.toFixed(3), 135, top, 191, top + 35, 9);
+      write(page, x.toFixed(0), 81, top, 135, top + 35, 9);
+      write(page, y.toFixed(0), 135, top, 191, top + 35, 9);
     });
     const bounds = [
       [257, 331],

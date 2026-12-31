@@ -5,3 +5,7 @@ dist/
 *.zip
 *.sisplan
 .env*
+
+# Plantillas públicas anonimizadas de la compilación
+!assets/formato01-*.xlsx
+!assets/formato01-*.pdf

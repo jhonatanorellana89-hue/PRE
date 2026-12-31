@@ -302,6 +302,23 @@ try {
     await tab.getByLabel("Nombre común", { exact: true }).inputValue(),
     "Pino",
   );
+  await click("Nuevo expediente");
+  await tab.getByText("PASO 1 DE 8").waitFor();
+  await tab.setViewportSize({ width: 360, height: 800 });
+  await tab.getByLabel("DNI", { exact: true }).fill("00000000");
+  for (let i = 1; i <= 8; i++) {
+    await tab.getByText("PASO " + i + " DE 8").waitFor();
+    assert(
+      await tab.evaluate(() => document.documentElement.scrollWidth <= 360),
+    );
+    if (i < 8) await tab.locator(".walk .primary").click();
+  }
+  await tab.locator(".fixes button").first().click();
+  assert.equal(
+    await tab.getByLabel("DNI", { exact: true }).inputValue(),
+    "00000000",
+  );
+  console.log("Ocho pasos y corrección directa en móvil sin conexión");
   console.log("DNI único, migración y llenado rápido correctos");
   console.log(
     "OK: restauración, área, PDF, capas, IndexedDB, PWA móvil sin conexión",

@@ -100,6 +100,18 @@ const boxes: Box[] = [
   ["A51", 35, 1031, 81, 1493],
   ["D51", 191, 1031, 257, 1493],
 ];
+export function ownerNames(p: Project) {
+  const names = (pattern: RegExp) =>
+    p.owners
+      .filter((o) => pattern.test((o.Condición || "").trim()))
+      .map((o) => o["Nombres y apellidos"])
+      .filter(Boolean)
+      .join(" / ");
+  return {
+    Propietario: names(/^(co)?propietari[oa]$/i),
+    Posesionario: names(/^posesionari[oa]$/i),
+  } as Row;
+}
 function values(p: Project) {
   const a = analyze(p),
     f = p.form01 || {},
@@ -140,11 +152,9 @@ function values(p: Project) {
     .forEach((k, i) => {
       if (f[k]) cells[refs[i]] = f[k];
     });
-  if (!cells.D33)
-    cells.D33 = p.owners
-      .filter((o) => /propietari/i.test(o.Condición || ""))
-      .map((o) => o["Nombres y apellidos"])
-      .join(" / ");
+  const derived = ownerNames(p);
+  cells.D33 ||= derived.Propietario;
+  cells.O33 ||= derived.Posesionario;
   checks.forEach((k, j) => (cells["A" + (104 + j * 2)] = f[k] ? "X" : ""));
   const points = (a.ok ? a.ring : a.pts).map((point) => point.map(Math.round));
   const trees = p.trees.map((t, i) => {

@@ -582,3 +582,159 @@ li {
     0 0 3px white;
   pointer-events: none;
 }
+.guide {
+  background: linear-gradient(110deg, #103c33, #1b604a);
+  color: white;
+  padding: 16px 24px 19px;
+}
+.trail {
+  display: flex;
+  gap: 6px;
+  margin: -5px 0 6px;
+}
+.trail button {
+  flex: 1;
+  border: none;
+  background: transparent;
+  padding: 10px 0;
+  min-width: 0;
+}
+.trail button:after {
+  content: "";
+  width: 100%;
+  height: 5px;
+  border-radius: 5px;
+  background: #ffffff40;
+}
+.trail .done:after {
+  background: #83c9aa;
+}
+.trail .here:after,
+.trail button:hover:after {
+  background: #d4f68a;
+}
+.guide small {
+  color: #d4f68a;
+  letter-spacing: 1.4px;
+  font-weight: bold;
+}
+.guide h2 {
+  font-size: 21px;
+  margin: 3px 0;
+}
+.guide p {
+  margin: 0;
+  color: #e5f2ed;
+  max-width: 78ch;
+}
+.note {
+  display: block;
+  margin-top: 9px;
+  font-size: 12px;
+  color: #d4f68a;
+}
+.needed input,
+.needed select {
+  border-left: 3px solid #34855f;
+}
+.needed {
+  position: relative;
+}
+.needed:before {
+  content: "*";
+  color: #16704c;
+  margin-right: 4px;
+}
+label input[type="checkbox"]:not([hidden]) {
+  display: inline-block;
+  width: 17px;
+  height: 17px;
+  vertical-align: middle;
+  accent-color: #126143;
+}
+input::placeholder {
+  color: #71837a;
+  font-size: 14px;
+}
+input:focus,
+select:focus,
+button:focus-visible {
+  outline: 3px solid #70c9a0;
+  outline-offset: 2px;
+}
+.step span {
+  text-align: left;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.step small {
+  display: block;
+  color: #577367;
+  font-size: 12px;
+  font-weight: 400;
+}
+.step b {
+  flex: none;
+}
+.walk {
+  padding: 14px 19px;
+}
+.walk > div,
+.fixes button {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+}
+.walk details {
+  border: 0;
+  padding: 0 0 12px;
+  color: #875007;
+}
+.walk p {
+  margin: 6px 0;
+}
+.walk button {
+  margin: 0;
+}
+.fixes button {
+  width: 100%;
+  text-align: left;
+  font-weight: 400;
+  margin: 6px 0;
+}
+.fixes b {
+  color: #146447;
+}
+@media (max-width: 680px) {
+  .guide {
+    padding: 13px 16px;
+  }
+  .guide h2 {
+    font-size: 18px;
+  }
+  .walk {
+    padding: 12px;
+  }
+  .walk button {
+    font-size: 13px;
+    padding: 11px 8px;
+  }
+  .hero {
+    flex-wrap: wrap;
+  }
+  .hero > div:first-child {
+    flex: 1;
+    min-width: 135px;
+  }
+  .heading {
+    margin-bottom: 12px;
+  }
+  .heading h1 {
+    max-width: 100%;
+  }
+  label input:not([hidden]),
+  label select {
+    font-size: 16px;
+  }
+}

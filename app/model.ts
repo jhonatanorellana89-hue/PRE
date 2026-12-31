@@ -223,39 +223,54 @@ export function nextCode(rows: Row[], previous: string) {
   }
   return "";
 }
+export function review(p: Project, a = analyze(p)) {
+  const pending: { step: number; message: string }[] = [];
+  const add = (step: number, message: string) =>
+    pending.push({ step, message });
+  if (!p.owners.length) add(1, "Registra al menos un titular");
+  p.owners.forEach((o, i) => {
+    const who = "Titular " + (i + 1) + " · ";
+    if (!key(o[fields[0][0]])) add(1, who + "Escribe los nombres y apellidos");
+    if (!/^\d{8}$/.test(o.DNI)) add(1, who + "El DNI debe tener 8 dígitos");
+    if (o.RUC && !/^\d{11}$/.test(o.RUC))
+      add(1, who + "El RUC debe tener 11 dígitos");
+  });
+  if (!p.name.trim()) add(2, "Escribe el nombre del proyecto");
+  for (const k of fields[1].slice(0, 4).concat(fields[1][7]))
+    if (!key(p.land[k])) add(2, "Completa el campo «" + k + "»");
+  if (!(num(landArea(p)) > 0))
+    add(2, "Indica el área total en hectáreas o carga el predio");
+  else if (a.ok && num(landArea(p)) < Number(a.ha))
+    add(
+      2,
+      "El área del predio es menor que la plantación. Revisa ambas superficies",
+    );
+  for (const k of ["Año", "Distanciamiento", "Finalidad"])
+    if (!key(p.plant[k])) add(3, "Completa el campo «" + k + "»");
+  if (!p.trees.length) add(4, "Importa el censo o agrega un árbol");
+  else if (a.summary.reduce((s, x) => s + Number(x[1]), 0) !== p.trees.length)
+    add(4, "Revisa el total de árboles");
+  const trees = check(p.trees, p.zone, true);
+  if (trees) add(4, trees);
+  const points = check(p.points, p.zone, false);
+  if (points) add(5, points);
+  else if (!a.ok)
+    add(
+      5,
+      p.points.length < 3
+        ? "Ingresa al menos tres vértices de la plantación"
+        : "Revisa el orden de los vértices. El perímetro debe encerrar un área sin cruzarse",
+    );
+  if (!(num(p.factor) > 0 && num(p.factor) <= 1))
+    add(10, "Revisa el factor de cubicación");
+  if (!(+p.font >= 6 && +p.font <= 30))
+    add(10, "Usa un tamaño de folio entre 6 y 30");
+  for (const k of kinds(p))
+    if (!p.docs.some((d) => d.kind === k)) add(7, "Adjunta " + label(p, k));
+  return pending;
+}
 export function errors(p: Project) {
-  const a = analyze(p);
-  return [
-    !p.name.trim() && "Falta proyecto",
-    (!p.owners.length ||
-      p.owners.some(
-        (o) =>
-          !key(o[fields[0][0]]) ||
-          !/^\d{8}$/.test(o.DNI) ||
-          (o.RUC && !/^\d{11}$/.test(o.RUC)),
-      )) &&
-      "Revise titulares, DNI y RUC",
-    ...fields[1]
-      .slice(0, 4)
-      .concat(fields[1][7])
-      .filter((k) => !key(p.land[k]))
-      .map((k) => "Falta " + k),
-    !(num(landArea(p)) >= Number(a.ha)) && "Revise superficie del predio",
-    ...["Año", "Distanciamiento", "Finalidad"]
-      .filter((k) => !key(p.plant[k]))
-      .map((k) => "Falta " + k),
-    (!p.trees.length ||
-      a.summary.reduce((s, x) => s + Number(x[1]), 0) !== p.trees.length) &&
-      "Revise el total de individuos",
-    check(p.trees, p.zone, true),
-    check(p.points, p.zone, false),
-    !a.ok && "Polígono incompleto o inválido",
-    !(num(p.factor) > 0 && num(p.factor) <= 1) && "Factor fuera de rango",
-    !(+p.font >= 6 && +p.font <= 30) && "Tamaño de folio inválido",
-    ...kinds(p)
-      .filter((k) => !p.docs.some((d) => d.kind === k))
-      .map((k) => "Falta " + label(p, k)),
-  ].filter(Boolean);
+  return review(p).map((v) => v.message);
 }
 export function label(p: Project, k: string) {
   const [s, id] = k.split(" · ");

@@ -37,6 +37,7 @@ import {
   audit,
   color,
   errors,
+  review,
   kinds,
   nextCode,
   normalizeDocuments,
@@ -51,7 +52,7 @@ import {
 import { save, read, excel, spatial, dataURL, csv } from "./io";
 import { consolidate, report } from "./pdf";
 import { plan, titles } from "./plans";
-import { registro, excel01, sections, checks } from "./registro";
+import { ownerNames, registro, excel01, sections, checks } from "./registro";
 import { Preview } from "./Preview";
 import { loadLayers } from "./layers";
 import { type Reference, visibleRefs, parcelStats, landArea } from "./model";
@@ -70,6 +71,54 @@ const tabs = [
   "Historial",
   "Configuración",
 ];
+const guide = [
+  ["", ""],
+  [
+    "¿Quién solicita el registro?",
+    "Escribe el nombre tal como figura en el DNI. Puedes adjuntar el archivo ahora o en Documentos.",
+  ],
+  [
+    "¿Dónde está el predio?",
+    "El predio es el terreno completo. Usa el área de tu documento o carga su límite para calcularla.",
+  ],
+  [
+    "¿Cómo se hizo la plantación?",
+    "Indica el año de instalación, la distancia entre árboles y el uso previsto. Las especies y cantidades se toman del censo.",
+  ],
+  [
+    "¿Qué árboles hay?",
+    "Elige la zona UTM de tu levantamiento. Importa la lista o registra un árbol por fila. DAP significa diámetro a la altura del pecho.",
+  ],
+  [
+    "¿Qué parte del terreno está plantada?",
+    "Importa el límite de la plantación o escribe sus vértices en orden. El sistema une el último punto con el primero.",
+  ],
+  [
+    "Revisa el plano integrado",
+    "Comprueba la ubicación, el perímetro y los árboles. El plano se incluye automáticamente en el PDF.",
+  ],
+  [
+    "Reúne los archivos pendientes",
+    "Solo necesitas adjuntar los archivos pendientes. Puedes revisar y ordenar los que ya cargaste.",
+  ],
+  [
+    "Revisa y descarga",
+    "Comprueba los datos del Formato 01 y los anexos antes de generar el expediente foliado.",
+  ],
+];
+const hints: Row = {
+  DNI: "8 dígitos",
+  Año: "Ej. 2022",
+  Distanciamiento: "Ej. 3 × 3 m",
+  Finalidad: "Ej. Producción",
+  Condición: "Ej. Propietario",
+  "Superficie predio (ha)": "Ej. 5.25",
+  "Documento de propiedad o posesión": "Ej. Título de propiedad",
+  Este: "Ej. 500000",
+  Norte: "Ej. 8800000",
+  "Volumen (m³)": "Se calcula con DAP y altura",
+  Vertice: "Numeración automática",
+};
 const icons = [
   LayoutDashboard,
   Users,
@@ -284,7 +333,11 @@ function Form({
   names,
   row,
   change,
+  defaults = {},
+  required = [],
 }: {
+  defaults?: Row;
+  required?: string[];
   names: string[];
   row: Row;
   change: (r: Row) => void;
@@ -292,10 +345,11 @@ function Form({
   return (
     <div className="grid">
       {names.map((k) => (
-        <label key={k}>
+        <label key={k} className={required.includes(k) ? "needed" : ""}>
           {k}
           {locationInput(k, row, change) ?? (
             <input
+              placeholder={defaults[k] || hints[k]}
               list={
                 suggestions[k]
                   ? "sug-" + Object.keys(suggestions).indexOf(k)
@@ -358,7 +412,7 @@ function App({ initial }: { initial: Project }) {
     [paste, input] = useState(""),
     [repeatSpecies, repeat] = useState(false);
   const a = analyze(p),
-    issues = errors(p),
+    issues = review(p, a),
     tree = tab === 4,
     records = tree ? p.trees : p.points,
     h = fields[tree ? 3 : 4].filter((k) => !tree || k !== "Observaciones");
@@ -391,7 +445,25 @@ function App({ initial }: { initial: Project }) {
         ),
       );
   }, [tab, p]);
+  const dirtyRow = useRef(false);
+  function writeDraft(row: Row) {
+    dirtyRow.current = true;
+    edit(row);
+  }
+  function leaveRows() {
+    if (
+      (tab === 4 || tab === 5) &&
+      (dirtyRow.current || paste.trim()) &&
+      !confirm(
+        "Tienes una fila o tabla sin guardar. Aceptar descarta los cambios. Para conservarlos, cancela y pulsa Guardar fila o Incorporar filas.",
+      )
+    )
+      return false;
+    dirtyRow.current = false;
+    return true;
+  }
   function go(n: number) {
+    if (!leaveRows()) return;
     if (n === 1 && !p.owners.length)
       patch({ owners: [{ id: crypto.randomUUID() }] });
     select(n);
@@ -438,6 +510,7 @@ function App({ initial }: { initial: Project }) {
     }
   }
   async function fresh() {
+    if (!leaveRows()) return;
     const config = await get("profile");
     update({
       ...blank({
@@ -467,6 +540,7 @@ function App({ initial }: { initial: Project }) {
       next = next.slice(0, -1);
     const msg = check(next, p.zone, tree);
     if (msg) throw Error(msg);
+    dirtyRow.current = false;
     patch(tree ? { trees: next } : { points: next });
     at(-1);
     edit({});
@@ -755,15 +829,28 @@ function App({ initial }: { initial: Project }) {
     </div>
   );
 
-  const indicators = [
-    p.owners.length && p.owners.every((o) => o.DNI && o["Nombres y apellidos"]),
-    p.land.Predio,
-    p.plant.Año && p.plant.Finalidad,
-    p.trees.length,
-    a.ok,
-    a.ok && p.trees.length,
-    p.docs.length && kinds(p).every((k) => p.docs.some((d) => d.kind === k)),
-  ];
+  const indicators = Array.from(
+    { length: 7 },
+    (_, i) =>
+      !issues.some((v) => v.step === i + 1) &&
+      (i !== 5 || (a.ok && !!p.trees.length && !a.outside.length)) &&
+      (i !== 6 || !!p.owners.length),
+  );
+  const pending = issues.filter((v) => v.step === tab);
+  const derived = ownerNames(p);
+  const previousTree = p.trees.at(-1);
+  const suggestedCode =
+    tree && index < 0 ? nextCode(p.trees, previousTree?.Código || "") : "";
+  const stepLinks = (items: typeof issues) => (
+    <div className="fixes">
+      {items.map(({ step, message }, i) => (
+        <button key={i} onClick={() => go(step)}>
+          <span>{message}</span>
+          <b>{tabs[step]} ›</b>
+        </button>
+      ))}
+    </div>
+  );
   const progress = indicators.filter(Boolean).length;
   const adjusted = p.trees.filter((t) => t.originalE);
   function align(list: Row[], undo = false) {
@@ -1008,7 +1095,7 @@ function App({ initial }: { initial: Project }) {
       <main>
         <header>
           <button className="mobile" onClick={() => toggle(true)}>
-            <Menu />
+            <Menu aria-label="Abrir menú" />
           </button>
           <span>Expedientes</span>
           <ChevronRight />
@@ -1029,6 +1116,29 @@ function App({ initial }: { initial: Project }) {
               <Download /> Crear copia
             </button>
           </div>
+          {tab >= 1 && tab <= 8 && (
+            <section className="guide">
+              <div className="trail">
+                {guide.slice(1).map(([title], i) => (
+                  <button
+                    key={title}
+                    aria-label={"Paso " + (i + 1) + " · " + tabs[i + 1]}
+                    title={tabs[i + 1]}
+                    className={
+                      tab === i + 1 ? "here" : indicators[i] ? "done" : ""
+                    }
+                    onClick={() => go(i + 1)}
+                  />
+                ))}
+              </div>
+              <small>PASO {tab} DE 8</small>
+              <h2>{guide[tab][0]}</h2>
+              <p>{guide[tab][1]}</p>
+              {tab <= 5 && (
+                <span className="note">* Datos necesarios para este paso</span>
+              )}
+            </section>
+          )}
           {error && (
             <div className="alert sticky" role="alert">
               {error}
@@ -1044,8 +1154,9 @@ function App({ initial }: { initial: Project }) {
                   <small>Expediente activo</small>
                   <h2>{p.name}</h2>
                   <p>
-                    {p.land.Predio || "Registro de plantaciones forestales"} ·
-                    Perú
+                    {progress === 7
+                      ? "Revisa el formato y descarga el PDF."
+                      : guide[indicators.indexOf(false) + 1][0]}
                   </p>
                   <button
                     onClick={() =>
@@ -1096,14 +1207,55 @@ function App({ initial }: { initial: Project }) {
                   {indicators.map((v, i) => (
                     <button key={i} className="step" onClick={() => go(i + 1)}>
                       <b>{v ? "✓" : i + 1}</b>
-                      {tabs[i + 1]}
+                      <span>
+                        {tabs[i + 1]}
+                        <small>
+                          {v
+                            ? "Listo"
+                            : issues.find((v) => v.step === i + 1)?.message ||
+                              (i === 5
+                                ? "Revisa el censo y el perímetro"
+                                : "Registra al titular")}
+                        </small>
+                      </span>
                       <ChevronRight />
                     </button>
                   ))}
+                  <button className="step" onClick={() => go(8)}>
+                    <b>8</b>
+                    <span>
+                      Vista previa y PDF
+                      <small>
+                        {issues.length
+                          ? "Revisar pendientes"
+                          : "Revisar el formato y descargar"}
+                      </small>
+                    </span>
+                    <ChevronRight />
+                  </button>
                 </section>
                 <section>
-                  <h2>Cartografía</h2>
-                  <MapView p={p} />
+                  {!p.points.length && !p.trees.length ? (
+                    <>
+                      <h2>Antes de empezar</h2>
+                      <p>
+                        Ten a mano el DNI, el documento del terreno y las
+                        coordenadas de la plantación y de los árboles.
+                      </p>
+                      <p>
+                        El avance se guarda en este navegador. Usa «Crear copia»
+                        para llevarlo a otro equipo.
+                      </p>
+                      <button onClick={() => go(9)}>
+                        Abrir o recuperar un expediente
+                      </button>
+                    </>
+                  ) : (
+                    <>
+                      <h2>Cartografía</h2>
+                      <MapView p={p} />
+                    </>
+                  )}
                   <button onClick={() => go(5)}>
                     Abrir mapa <ArrowRight />
                   </button>
@@ -1133,6 +1285,7 @@ function App({ initial }: { initial: Project }) {
                     <section key={o.id}>
                       <h2>Titular {i + 1}</h2>
                       <Form
+                        required={["Nombres y apellidos", "DNI"]}
                         names={fields[0].filter(
                           (k) => k !== "RUC" && k !== "Correo",
                         )}
@@ -1227,30 +1380,81 @@ function App({ initial }: { initial: Project }) {
                 </>
               ) : (
                 <>
-                  <Form
-                    names={fields[tab - 1].filter(
-                      (k) => !["Especies", "Individuos"].includes(k),
-                    )}
-                    row={tab === 2 ? p.land : p.plant}
-                    change={(r) =>
-                      patch(tab === 2 ? { land: r } : { plant: r })
-                    }
-                  />
-                  {areas}
+                  {tab === 2 ? (
+                    <>
+                      <Form
+                        names={fields[1].slice(0, 4)}
+                        required={fields[1].slice(0, 4)}
+                        row={p.land}
+                        change={(land) => patch({ land })}
+                      />
+                      <h3>Superficie y sustento</h3>
+                      <Form
+                        names={[fields[1][7], fields[1][6]]}
+                        required={
+                          parcel ? [fields[1][7]] : [fields[1][7], fields[1][6]]
+                        }
+                        defaults={
+                          parcel
+                            ? {
+                                [fields[1][6]]:
+                                  parcel.ha + " · Calculada del predio",
+                              }
+                            : {}
+                        }
+                        row={p.land}
+                        change={(land) => patch({ land })}
+                      />
+                      {parcel && (
+                        <p>
+                          Deja el área vacía para usar el cálculo del polígono.
+                          Si escribes un valor, se usará el declarado.
+                        </p>
+                      )}
+                      <details>
+                        <summary>
+                          Calcular el área desde un archivo del predio
+                        </summary>
+                        {layers}
+                      </details>
+                      <details>
+                        <summary>
+                          Centro poblado, sector y observaciones
+                        </summary>
+                        <Form
+                          names={["Centro poblado", "Sector", "Observaciones"]}
+                          row={p.land}
+                          change={(land) => patch({ land })}
+                        />
+                      </details>
+                      {areas}
+                    </>
+                  ) : (
+                    <>
+                      <Form
+                        names={["Año", "Distanciamiento", "Finalidad"]}
+                        required={["Año", "Distanciamiento", "Finalidad"]}
+                        row={p.plant}
+                        change={(plant) => patch({ plant })}
+                      />
+                      <details>
+                        <summary>Observaciones de la plantación</summary>
+                        <Form
+                          names={["Observaciones"]}
+                          row={p.plant}
+                          change={(plant) => patch({ plant })}
+                        />
+                      </details>
+                    </>
+                  )}
                   {tab === 3 && (
                     <>
                       <h3>Datos del censo · {p.trees.length} individuos</h3>
                       {summary}
-                      <button onClick={() => go(4)}>
-                        Abrir censo forestal
-                      </button>
                     </>
                   )}
                 </>
               )}
-              <button className="primary" onClick={() => go(tab + 1)}>
-                Siguiente <ArrowRight />
-              </button>
             </section>
           )}
           {[4, 5].includes(tab) && (
@@ -1273,7 +1477,7 @@ function App({ initial }: { initial: Project }) {
                       })
                     }
                   >
-                    Importar datos
+                    {tree ? "Importar censo" : "Importar límite de plantación"}
                   </Upload>
                   <button onClick={() => run(() => excel(p, tree, true))}>
                     Plantilla Excel
@@ -1283,13 +1487,7 @@ function App({ initial }: { initial: Project }) {
                   XLSX, CSV, SHP en ZIP con PRJ, KML, KMZ o GeoJSON. La zona
                   queda fija al ingresar coordenadas.
                 </p>
-                {!tree && (
-                  <>
-                    {layers}
-                    <MapView p={p} choose={selectParcel} />
-                    {areas}
-                  </>
-                )}
+
                 {summary}
                 <details
                   open={
@@ -1311,33 +1509,67 @@ function App({ initial }: { initial: Project }) {
                         />{" "}
                         Repetir especie y avanzar código al guardar
                       </label>
-                      <button
-                        onClick={() =>
-                          edit({
-                            ...draft,
-                            Código: nextCode(
-                              p.trees,
-                              p.trees.at(-1)?.Código || "",
-                            ),
-                          })
-                        }
-                      >
-                        Sugerir código
-                      </button>
+                      <span>
+                        Si dejas el código vacío se usará {suggestedCode}.
+                      </span>
                     </div>
                   )}
                   <Form
-                    names={h.filter((k) => k !== "Zona")}
+                    names={
+                      tree
+                        ? [
+                            "Código",
+                            "Nombre común",
+                            "Este",
+                            "Norte",
+                            "Nombre científico",
+                            "DAP (cm)",
+                            "Altura comercial (m)",
+                            "Altura total (m)",
+                            "Estado",
+                          ]
+                        : ["Este", "Norte", "Vertice"]
+                    }
+                    required={
+                      tree
+                        ? ["Nombre común", "Este", "Norte"]
+                        : ["Este", "Norte"]
+                    }
+                    defaults={{ Código: suggestedCode }}
                     row={draft}
-                    change={edit}
+                    change={writeDraft}
                   />
+                  <details
+                    open={
+                      !!(tree
+                        ? draft["Volumen (m³)"]
+                        : draft.Titular || draft.Observaciones)
+                    }
+                  >
+                    <summary>
+                      {tree
+                        ? "Indicar un volumen medido en lugar del calculado"
+                        : "Titular específico y observaciones del vértice"}
+                    </summary>
+                    <Form
+                      names={
+                        tree ? ["Volumen (m³)"] : ["Titular", "Observaciones"]
+                      }
+                      row={draft}
+                      change={writeDraft}
+                    />
+                  </details>
                   <div className="bar">
                     <button
                       className="primary"
                       onClick={() =>
                         run(() => {
                           const row = tree
-                            ? { ...draft, Zona: p.zone + "S" }
+                            ? {
+                                ...draft,
+                                Código: draft.Código || suggestedCode,
+                                Zona: p.zone + "S",
+                              }
                             : {
                                 ...draft,
                                 Vertice:
@@ -1355,7 +1587,7 @@ function App({ initial }: { initial: Project }) {
                                 draft["Nombre científico"] || "",
                               Código: nextCode(
                                 [...p.trees, draft],
-                                draft.Código,
+                                draft.Código || suggestedCode,
                               ),
                             });
                         })
@@ -1365,6 +1597,7 @@ function App({ initial }: { initial: Project }) {
                     </button>
                     <button
                       onClick={() => {
+                        dirtyRow.current = false;
                         at(-1);
                         edit({});
                       }}
@@ -1386,6 +1619,13 @@ function App({ initial }: { initial: Project }) {
                     Incorporar filas en {p.zone}S
                   </button>
                 </details>
+                {!tree && (
+                  <>
+                    {areas}
+                    <MapView p={p} choose={selectParcel} />
+                    {layers}
+                  </>
+                )}
                 {warning}
               </section>
               <section>
@@ -1434,6 +1674,8 @@ function App({ initial }: { initial: Project }) {
                               <td>
                                 <button
                                   onClick={() => {
+                                    if (!leaveRows()) return;
+                                    input("");
                                     at(i);
                                     edit(r);
                                     document
@@ -1498,8 +1740,13 @@ function App({ initial }: { initial: Project }) {
                 {layers}
                 <MapView p={p} choose={selectParcel} />
                 {areas}
-                <h2>Membrete</h2>
-                {profile}
+                <details>
+                  <summary>
+                    Datos del responsable y logotipo ·{" "}
+                    {p.profile["Responsable técnico"] || "Configurar"}
+                  </summary>
+                  {profile}
+                </details>
                 <div className="bar">
                   <select
                     value={p.size}
@@ -1649,6 +1896,12 @@ function App({ initial }: { initial: Project }) {
               {sections.map(([name, ...names]) => (
                 <details key={name}>
                   <summary>{name}</summary>
+                  {name.startsWith("Propiedad") && (
+                    <p>
+                      Los nombres sugeridos se toman de la condición de cada
+                      titular. Escribe solo si necesitas cambiarlos.
+                    </p>
+                  )}
                   {name === "Domicilio y contacto" && p.land.Distrito && (
                     <button
                       onClick={() =>
@@ -1686,6 +1939,7 @@ function App({ initial }: { initial: Project }) {
                   )}
                   <Form
                     names={names}
+                    defaults={derived}
                     row={p.form01 || {}}
                     change={(form01) => patch({ form01 })}
                   />
@@ -1757,11 +2011,7 @@ function App({ initial }: { initial: Project }) {
               <h3>Validación del expediente</h3>
               {warning}
               {issues.length ? (
-                <ul>
-                  {issues.map((s, i) => (
-                    <li key={i}>{s}</li>
-                  ))}
-                </ul>
+                stepLinks(issues)
               ) : (
                 <p>
                   Datos completos. Al generar se creará el plano integrado y se
@@ -1920,6 +2170,26 @@ function App({ initial }: { initial: Project }) {
               </div>
               <h2>Perfil técnico</h2>
               {profile}
+            </section>
+          )}
+          {tab >= 1 && tab <= 7 && (
+            <section className="walk">
+              {pending.length > 0 ? (
+                <details>
+                  <summary>
+                    Por completar en este paso · {pending.length}
+                  </summary>
+                  {pending.map((v, i) => (
+                    <p key={i}>{v.message}</p>
+                  ))}
+                </details>
+              ) : null}
+              <div>
+                <button onClick={() => go(tab - 1)}>Atrás</button>
+                <button className="primary" onClick={() => go(tab + 1)}>
+                  Siguiente · {tabs[tab + 1]} <ArrowRight />
+                </button>
+              </div>
             </section>
           )}
         </article>

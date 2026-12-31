@@ -78,3 +78,11 @@ La selección de departamento, provincia y distrito funciona sin conexión. El c
 El nombre del predio identifica el expediente salvo que se indique otro nombre. Para varios titulares se pueden reutilizar los datos de contacto. En el censo, activar «Repetir especie» para avanzar el código conservando la especie y dejando libres las coordenadas y mediciones. Revisar los datos antes de exportar.
 
 En Titulares marca Casado/a para imprimir dos recuadros de firma en el plano. Por defecto se imprime uno. Cargar predio selecciona una parcela única. Si hay varias, elige el predio principal. En Superponer capas elige la etiqueta de cada capa mediante un atributo del DBF o GeoJSON. Para capas antiguas sin atributos guardados, vuelve a cargar el archivo. Los atributos se guardan localmente y se incluyen en la copia de seguridad.
+
+### Asistente de registro
+
+1. En el panel pulsa **Comenzar registro**. El asterisco identifica los datos básicos que comprueba la aplicación. El botón Siguiente permite dejar pasos pendientes y regresar después.
+2. En Titulares escribe el nombre y DNI. Si indicas la condición de propietario, copropietario o posesionario, se sugiere el nombre correspondiente en el Formato 01. Una corrección manual tiene prioridad.
+3. En Predio escribe el área declarada o usa **Calcular el área desde un archivo del predio**. La superficie de plantación se calcula por separado en Información geográfica.
+4. En Plantación completa el año, distanciamiento y finalidad. En Censo forestal importa la tabla o pulsa **Guardar fila** para cada árbol. Si se deja vacío el código de una fila nueva, se usa el sugerido. Comprueba que coincida con el código de campo.
+5. Registra los vértices en orden, revisa el plano y adjunta los documentos que faltan. En Vista previa y PDF pulsa un pendiente para abrir la sección correspondiente. El avance del panel mide los siete pasos de preparación. Revisa la declaración y los anexos antes de exportar.

@@ -70,7 +70,7 @@ try {
   p.trees = [
     {
       Código: "A1",
-      Este: "500050",
+      Este: "500103",
       Norte: "8800050",
       Zona: "18S",
       "Nombre común": "Pino",
@@ -92,12 +92,29 @@ try {
     buffer: Buffer.from(JSON.stringify(p)),
   });
   await tab.getByText("1.0000 ha", { exact: true }).waitFor();
+  await click("Planos");
+  await click("Alinear al límite");
+  const adjusted = JSON.parse(await download("Crear copia")).trees[0];
+  assert.equal(adjusted.originalE, "500103");
+  assert.equal(adjusted.Este, "500100");
+  assert.equal(adjusted.Norte, "8800050");
+  assert.equal(await tab.getByText("Alinear al límite").count(), 0);
+  await tab.getByText(/Coordenadas ajustadas/).click();
+  await click("Restaurar original");
+  assert.equal(
+    JSON.parse(await download("Crear copia")).trees[0].Este,
+    "500103",
+  );
+  await click("Alinear al límite");
+  const sheet = await download("PDF");
+  assert.equal((await PDFDocument.load(sheet)).getPageCount(), 1);
+  await fs.writeFile("/tmp/sheet.pdf", sheet);
   await click("Vista previa y PDF");
   await fs.writeFile("/tmp/generated.xlsx", await download("Formato 01 Excel"));
   await fs.writeFile("/tmp/generated.pdf", await download("Formato 01 PDF"));
   const out = await download("Exportar PDF foliado");
   await fs.writeFile("/tmp/test.pdf", out);
-  assert.equal((await PDFDocument.load(out)).getPageCount(), 10);
+  assert.equal((await PDFDocument.load(out)).getPageCount(), 8);
   const sample = await PDFDocument.load(
     await fs.readFile("/tmp/generated.pdf"),
   );
@@ -145,15 +162,15 @@ try {
     Código: "A" + (i + 1),
   }));
   p.plant.Individuos = "82";
-  await tab
-    .locator("input[type=file]")
-    .setInputFiles({
-      name: "test.sisplan",
-      mimeType: "application/json",
-      buffer: Buffer.from(JSON.stringify(p)),
-    });
+  await tab.locator("input[type=file]").setInputFiles({
+    name: "test.sisplan",
+    mimeType: "application/json",
+    buffer: Buffer.from(JSON.stringify(p)),
+  });
   await tab.getByText("1.0000 ha", { exact: true }).waitFor();
   await click("Vista previa y PDF");
+  await click("Alinear todos al límite");
+  assert.equal(await tab.getByText("Alinear al límite").count(), 0);
   const extra = await download("Formato 01 PDF");
   assert.equal((await PDFDocument.load(extra)).getPageCount(), 4);
   await fs.writeFile("/tmp/extra.pdf", extra);

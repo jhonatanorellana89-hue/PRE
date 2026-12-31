@@ -31,6 +31,10 @@ import {
   blank,
   check,
   analyze,
+  nearestBoundary,
+  snapped,
+  restored,
+  audit,
   color,
   errors,
   kinds,
@@ -355,10 +359,102 @@ function App({ initial }: { initial: Project }) {
     p.docs.length && kinds(p).every((k) => p.docs.some((d) => d.kind === k)),
   ];
   const progress = indicators.filter(Boolean).length;
-  const warning = !!a.outside.length && (
-    <p className="alert">
-      Árboles fuera del perímetro: {a.outside.map((t) => t.Código).join(", ")}
-    </p>
+  const adjusted = p.trees.filter((t) => t.originalE);
+  function align(list: Row[], undo = false) {
+    const chosen = new Set(list);
+    const farthest = list.reduce(
+      (d, t) => Math.max(d, nearestBoundary(xy(t), a.ring).distance),
+      0,
+    );
+    if (
+      !confirm(
+        undo
+          ? "¿Restaurar las coordenadas originales de " +
+              list.length +
+              " árbol(es)?"
+          : "Se moverán " +
+              list.length +
+              " árbol(es) al límite más cercano. Distancia máxima: " +
+              farthest.toFixed(3) +
+              " m. El ajuste se aplicará al censo, mapas y exportaciones. Verifica la medición de campo. ¿Continuar?",
+      )
+    )
+      return;
+    const trees = p.trees.map((t) =>
+      !chosen.has(t) ? t : undo ? restored(t) : snapped(t, a.ring),
+    );
+    const msg = check(trees, p.zone, true);
+    if (msg) {
+      warn(msg);
+      return;
+    }
+    patch({ trees });
+    at(-1);
+    edit({});
+  }
+  const warning = (
+    <>
+      {!!a.outside.length && (
+        <div className="alert">
+          <h3>Árboles fuera del perímetro ({a.outside.length})</h3>
+          <p>
+            Revisa la distancia antes de corregir. El límite cuenta como
+            interior. Se conservan las coordenadas originales.
+          </p>
+          <div className="scroll">
+            {a.outside.map((t) => {
+              const q = nearestBoundary(xy(t), a.ring);
+              return (
+                <div className="bar item" key={t.Código}>
+                  <strong>
+                    {t.Código} · {q.distance.toFixed(3)} m
+                  </strong>
+                  <span>
+                    {p.points[q.side].Vertice} –{" "}
+                    {p.points[(q.side + 1) % p.points.length].Vertice} · E{" "}
+                    {q.east.toFixed(3)} / N {q.north.toFixed(3)}
+                  </span>
+                  <button onClick={() => align([t])}>Alinear al límite</button>
+                </div>
+              );
+            })}
+          </div>
+          {a.outside.length > 1 && (
+            <button onClick={() => align(a.outside)}>
+              Alinear todos al límite
+            </button>
+          )}
+        </div>
+      )}
+      {!!adjusted.length && (
+        <details>
+          <summary>
+            Coordenadas ajustadas ({adjusted.length}) · Revisar o deshacer
+          </summary>
+          <p>
+            El censo PDF y Excel incluye el historial de los ajustes vigentes.
+          </p>
+          {audit(p).map(([code, x, y, u, v, d], i) => (
+            <div key={code} className="bar item">
+              <b>
+                {code} · {d} m
+              </b>
+              <span>
+                {x}, {y} → {u}, {v}
+              </span>
+              <button onClick={() => align([adjusted[i]], true)}>
+                Restaurar original
+              </button>
+            </div>
+          ))}
+          {adjusted.length > 1 && (
+            <button onClick={() => align(adjusted, true)}>
+              Restaurar todos
+            </button>
+          )}
+        </details>
+      )}
+    </>
   );
   const docs = (k: string) =>
     p.docs.map(
@@ -696,7 +792,6 @@ function App({ initial }: { initial: Project }) {
                     </p>
                   </>
                 )}
-                {warning}
                 {summary}
                 <details open={index >= 0 || !records.length}>
                   <summary>
@@ -754,6 +849,7 @@ function App({ initial }: { initial: Project }) {
                     Incorporar filas en {p.zone}S
                   </button>
                 </details>
+                {warning}
               </section>
               <section>
                 <h2>
@@ -861,10 +957,13 @@ function App({ initial }: { initial: Project }) {
           {tab === 6 && (
             <>
               <section>
-                <h2>Referencias del plano de ubicación</h2>
+                {warning}
+                <h2>Referencias del plano integrado</h2>
                 <p>
-                  GeoJSON WGS 84 con puntos para centros poblados y líneas para
-                  vías. Se dibujan las entidades dentro del encuadre.
+                  GeoJSON WGS 84 con puntos, vías y polígonos de predios. Usa la
+                  propiedad nombre para etiquetar las parcelas y selecciona el
+                  predio principal después de importar. Sin esta capa solo se
+                  muestra el perímetro registrado.
                 </p>
                 <div className="bar">
                   <Upload
@@ -877,7 +976,7 @@ function App({ initial }: { initial: Project }) {
                       )
                     }
                   >
-                    Añadir vías y centros poblados
+                    Cargar referencias GeoJSON
                   </Upload>
                   {!!p.references?.length && (
                     <button onClick={() => patch({ references: [] })}>
@@ -885,6 +984,32 @@ function App({ initial }: { initial: Project }) {
                     </button>
                   )}
                 </div>
+                {p.references?.some((r) => r.parcel) && (
+                  <label>
+                    Predio principal
+                    <select
+                      value={p.references.findIndex((r) => r.subject)}
+                      onChange={(e) =>
+                        patch({
+                          references: p.references.map((r, i) => ({
+                            ...r,
+                            subject: i === Number(e.target.value),
+                          })),
+                        })
+                      }
+                    >
+                      <option value="-1">Sin destacar</option>
+                      {p.references.map(
+                        (r, i) =>
+                          r.parcel && (
+                            <option key={i} value={i}>
+                              {r.name || "Parcela " + (i + 1)}
+                            </option>
+                          ),
+                      )}
+                    </select>
+                  </label>
+                )}
                 <h2>Membrete</h2>
                 {profile}
                 <div className="bar">
@@ -904,7 +1029,7 @@ function App({ initial }: { initial: Project }) {
                   </select>
                 </div>
               </section>
-              {titles.map((s, i) => (
+              {titles.map((s) => (
                 <section key={s}>
                   <h2>{s}</h2>
                   <div className="bar">
@@ -913,7 +1038,7 @@ function App({ initial }: { initial: Project }) {
                         key={f}
                         onClick={() =>
                           run(async () => {
-                            const { canvas, pdf } = await plan(p, i);
+                            const { canvas, pdf } = await plan(p);
                             if (f === "PDF") pdf.save(s + ".pdf");
                             else
                               canvas.toBlob(
@@ -1002,10 +1127,7 @@ function App({ initial }: { initial: Project }) {
           {tab === 8 && (
             <section>
               <h2>Revisión del expediente</h2>
-              <p>
-                Formato N.º 01 · Censo · Perímetro · Ubicación · Distribución ·
-                Sustento · DNI
-              </p>
+              <p>Formato N.º 01 · Censo · Plano integrado · Sustento · DNI</p>
               <h3>Formato N.º 01</h3>
               <p>
                 Revisa los datos importados del expediente. Completa los campos
@@ -1130,7 +1252,7 @@ function App({ initial }: { initial: Project }) {
                 </ul>
               ) : (
                 <p>
-                  Datos completos. Al generar se crearán los tres planos y se
+                  Datos completos. Al generar se creará el plano integrado y se
                   verificará el PDF.
                 </p>
               )}

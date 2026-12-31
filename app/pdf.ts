@@ -2,7 +2,14 @@ import { registro } from "./registro";
 import { jsPDF } from "jspdf";
 import { autoTable } from "jspdf-autotable";
 import { PDFDocument, degrees } from "pdf-lib";
-import { analyze, fields, errors, type Project } from "./model";
+import {
+  audit,
+  auditHeader,
+  analyze,
+  fields,
+  errors,
+  type Project,
+} from "./model";
 import { rows } from "./io";
 import { plan } from "./plans";
 export function report(p: Project) {
@@ -29,6 +36,12 @@ export function report(p: Project) {
     body: [...a.summary, ["Total", String(p.trees.length)]],
     headStyles: { fillColor: "#124636" },
   });
+  if (audit(p).length)
+    autoTable(d, {
+      head: [["Ajuste al límite", ...auditHeader.slice(1)]],
+      body: audit(p),
+      headStyles: { fillColor: "#124636" },
+    });
   return d;
 }
 export async function attachment(doc: Project["docs"][number]) {
@@ -57,10 +70,10 @@ export async function consolidate(p: Project) {
   }
   await append(await registro(p));
   await append(await PDFDocument.load(report(p).output("arraybuffer")));
-  for (let i = 0; i < 3; i++)
-    await append(
-      await PDFDocument.load((await plan(p, i)).pdf.output("arraybuffer")),
-    );
+
+  await append(
+    await PDFDocument.load((await plan(p)).pdf.output("arraybuffer")),
+  );
   for (const doc of [...p.docs].sort(
     (x, y) => Number(x.kind.includes(" · ")) - Number(y.kind.includes(" · ")),
   ))

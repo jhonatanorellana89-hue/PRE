@@ -70,10 +70,15 @@ export const blank = (config = {}) => ({
     "Número inicial": "1",
     ...config,
   } as Row,
-  references: [] as { name: string; locations: number[][] }[],
+  references: [] as {
+    name: string;
+    locations: number[][];
+    parcel?: boolean;
+    subject?: boolean;
+  }[],
   originals: [] as { file: string; data: string }[],
   logo: "",
-  size: "a4",
+  size: "a3",
   orientation: "landscape",
   factor: "0.65",
   height: "Altura comercial (m)",
@@ -153,7 +158,13 @@ export function analyze(p: Project) {
     !check(p.points, p.zone, false) &&
     area > 0 &&
     !kinks(polygon).features.length;
-  const outside = ok ? p.trees.filter((t) => !inside(xy(t), polygon)) : [];
+  const outside = ok
+    ? p.trees.filter(
+        (t) =>
+          !inside(xy(t), polygon, { ignoreBoundary: false }) &&
+          nearestBoundary(xy(t), ring).distance > 1e-7,
+      )
+    : [];
   const species = [...new Set(p.trees.map((t) => t["Nombre común"]))];
   const summary = species.map((s) => [
     s,
@@ -231,3 +242,58 @@ export function label(p: Project, k: string) {
           "Titular " + (1 + p.owners.findIndex((o) => o.id === id)))
     : s;
 }
+
+// Proyección ortogonal sobre cada tramo cerrado en metros UTM.
+export function nearestBoundary([x, y]: number[], ring: number[][]) {
+  let best = { east: 0, north: 0, distance: Infinity, side: 0 };
+  for (let i = 1; i < ring.length; i++) {
+    const [u, v] = ring[i - 1],
+      dx = ring[i][0] - u,
+      dy = ring[i][1] - v;
+    const squared = dx * dx + dy * dy;
+    if (!squared) continue;
+    const t = Math.max(0, Math.min(1, ((x - u) * dx + (y - v) * dy) / squared));
+    const east = u + t * dx,
+      north = v + t * dy,
+      distance = Math.hypot(x - east, y - north);
+    if (distance < best.distance) best = { east, north, distance, side: i - 1 };
+  }
+  return best;
+}
+export function snapped(t: Row, ring: number[][]): Row {
+  const { east, north } = nearestBoundary(xy(t), ring);
+  return {
+    ...t,
+    originalE: t.originalE || t.Este,
+    originalN: t.originalN || t.Norte,
+    Este: String(east),
+    Norte: String(north),
+  };
+}
+export function restored(t: Row): Row {
+  const { originalE, originalN, ...rest } = t;
+  return { ...rest, Este: originalE, Norte: originalN };
+}
+export function audit(p: Project) {
+  return p.trees
+    .filter((t) => t.originalE)
+    .map((t) => [
+      t.Código,
+      t.originalE,
+      t.originalN,
+      num(t.Este).toFixed(3),
+      num(t.Norte).toFixed(3),
+      Math.hypot(
+        num(t.Este) - num(t.originalE),
+        num(t.Norte) - num(t.originalN),
+      ).toFixed(3),
+    ]);
+}
+export const auditHeader = [
+  "Código",
+  "Este original",
+  "Norte original",
+  "Este ajustado",
+  "Norte ajustado",
+  "Cambio (m)",
+];

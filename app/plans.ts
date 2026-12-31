@@ -3,11 +3,7 @@ import { crs, analyze, color, ll, xy, type Project } from "./model";
 import { booleanPointInPolygon as inside } from "@turf/boolean-point-in-polygon";
 import borders from "./peru.json";
 import { jsPDF } from "jspdf";
-export const titles = [
-  "Plano perimétrico",
-  "Plano de ubicación",
-  "Distribución espacial de árboles",
-];
+export const titles = ["Mapa de registro de plantación"];
 const extent = (ps: number[][]) =>
   ps.reduce(
     ([l, b, r, t], [x, y]) => [
@@ -18,7 +14,7 @@ const extent = (ps: number[][]) =>
     ],
     [Infinity, Infinity, -Infinity, -Infinity],
   );
-export async function plan(p: Project, i: number) {
+export async function plan(p: Project) {
   const a = analyze(p);
   if (!a.ok) throw Error("Se requiere un perímetro válido");
   const pdf = new jsPDF({
@@ -68,237 +64,519 @@ export async function plan(p: Project, i: number) {
     }
     c.stroke();
   }
-  const R = W - 74,
-    B = H - 45,
-    mw = R - 10,
-    mh = B - 24;
-  box(10, 9, W - 20, 15, ink);
-  text(titles[i].toUpperCase(), 14, 19, 5, W - 90, "white");
-  text(
-    "SISPLAN  /  " +
-      String(Number(p.profile["Número inicial"] || 1) + i).padStart(2, "0"),
-    W - 62,
-    19,
-    4,
-    47,
-    "white",
+  const portrait = H > W;
+  const ratio = Math.max(W, H) / 420,
+    width = W / ratio,
+    height = H / ratio;
+  c.scale(ratio, ratio);
+  const gap = 3,
+    left = portrait ? width - 12 : 169,
+    right = portrait ? width - 12 : width - left - 15;
+  const rx = portrait ? 6 : 6 + left + gap,
+    ry = portrait ? 143 : 6;
+  const contextW = portrait ? 188 : left,
+    contextH = portrait ? 134 : 184;
+  const dataHeight = Math.min(
+    68,
+    Math.max(41, 11 + Math.max(p.points.length, a.species.length) * 3.15),
   );
-  box(10, 24, mw, mh, "#fbfcf8");
-  box(R, 24, 64, mh);
-  const coords = a.pts.concat(i === 2 ? p.trees.map(xy) : []);
-  const [l, b, r, t] = extent(coords),
-    cx = (l + r) / 2,
-    cy = (b + t) / 2;
-  const scale =
-    Math.ceil(
-      (Math.max((r - l) / (mw - 35), (t - b) / (mh - 35)) *
-        1000 *
-        (i === 1 ? 3 : 1)) /
-        10,
-    ) * 10;
-  const X = (x: number) => 10 + mw / 2 + ((x - cx) * 1000) / scale,
-    Y = (y: number) => 24 + mh / 2 - ((y - cy) * 1000) / scale;
-  const step =
-    10 ** Math.floor(Math.log10(scale * 0.035)) *
-    ([1, 2, 5, 10].find(
-      (n) => n * 10 ** Math.floor(Math.log10(scale * 0.035)) >= scale * 0.022,
-    ) || 10);
-  for (
-    let x = Math.ceil((cx - ((mw / 2 - 4) * scale) / 1000) / step) * step;
-    X(x) < R - 8;
-    x += step
-  ) {
-    line(
-      [
-        [X(x), 24],
-        [X(x), B],
-      ],
-      "#c5d4cb",
-      0.16,
-    );
-    text(x.toFixed(2), X(x) - 3, 28, 2.1, 12);
+  const titleH = portrait ? 61 : 66;
+  const detailH = height - 6 - ry - titleH - dataHeight - 6;
+  const dark = "#123e37",
+    muted = "#476661",
+    paper = "#f5f8f4",
+    gold = "#f6c948",
+    red = "#c04b30";
+  const bold = (
+    s: string,
+    x: number,
+    y: number,
+    size: number,
+    w: number,
+    col = ink,
+  ) => {
+    c.font = "bold " + size + "px Arial";
+    c.fillStyle = col;
+    c.fillText(s, x, y, w);
+  };
+  function dot(x: number, y: number, r: number, col: string, stroke = "white") {
+    c.beginPath();
+    c.arc(x, y, r, 0, 2 * Math.PI);
+    c.fillStyle = col;
+    c.fill();
+    c.strokeStyle = stroke;
+    c.lineWidth = 0.23;
+    c.stroke();
   }
-  for (
-    let y = Math.ceil((cy - ((mh / 2 - 12) * scale) / 1000) / step) * step;
-    Y(y) > 32;
-    y += step
-  ) {
-    line(
-      [
-        [10, Y(y)],
-        [R, Y(y)],
-      ],
-      "#c5d4cb",
-      0.16,
-    );
-    text(y.toFixed(2), 11, Y(y) - 1, 2, 13);
-  }
-  if (i === 1 && p.references?.length) {
+  function clip(x: number, y: number, w: number, h: number) {
     c.save();
     c.beginPath();
-    c.rect(11, 29, mw - 2, mh - 16);
+    c.rect(x, y, w, h);
     c.clip();
-    for (const ref of p.references) {
-      const path = ref.locations.map(([lon, lat]) => {
-        const [x, y] = proj4("EPSG:4326", crs(p.zone), [lon, lat]);
-        return [X(x), Y(y)];
-      });
-      const [x, y] = path[0];
-      if (path.length === 1) box(x - 1, y - 1, 2, 2, "#97371f");
-      else line(path, "#bb712b", 0.5);
-      text(ref.name, x + 2, y - 1, 2.3, 28, "#703617");
+  }
+  function heading(x: number, y: number, w: number, label: string, extra = "") {
+    box(x, y, w, 9, dark);
+    bold(label, x + 3, y + 6.1, 3.35, w * 0.72, "white");
+    if (extra) {
+      c.textAlign = "right";
+      text(extra, x + w - 3, y + 6, 2.8, w * 0.26, "#d6f3cf");
+      c.textAlign = "left";
     }
-    c.restore();
-    text("Ocre: vías · Rojo: centros poblados", R - 49, B - 9, 2.4, 46);
   }
-  line(
-    a.ring.map(([x, y]) => [X(x), Y(y)]),
-    green,
-    0.6,
-    "#95d7a44d",
-  );
-  if (i === 1) {
-    const center = ll(a.pts[0], p.zone);
-    const hh = (mh - 12) / 3;
-    borders.forEach((layer, j) => {
-      const found = layer.find((g) => inside(center, g as any));
-      const top = 26 + j * hh;
-      text(
-        ["Departamento", "Provincia", "Distrito"][j] +
-          " · " +
-          (found?.properties.name || "Sin cobertura"),
-        R + 3,
-        top + 4,
-        2.8,
-        57,
+
+  const origin = a.pts[0];
+  let sx = 0,
+    sy = 0,
+    twice = 0;
+  a.pts.forEach(([x, y], i) => {
+    const [u, v] = a.ring[i + 1],
+      m = x - origin[0],
+      n = y - origin[1],
+      r = u - origin[0],
+      s = v - origin[1],
+      k = m * s - n * r;
+    sx += (m + r) * k;
+    sy += (n + s) * k;
+    twice += k;
+  });
+  const centroid = [origin[0] + sx / (3 * twice), origin[1] + sy / (3 * twice)];
+  const center = ll(centroid, p.zone);
+  const refs = (p.references || []).map((r) => ({
+    ...r,
+    utm: r.locations.map((v) => proj4("EPSG:4326", crs(p.zone), v.slice(0, 2))),
+  }));
+  refs.sort((a, b) => Number(!!b.parcel) - Number(!!a.parcel));
+  const nice = (v: number) => {
+    const k = 10 ** Math.floor(Math.log10(v));
+    return ([1, 2, 2.5, 5, 10].find((n) => n * k >= v) || 10) * k;
+  };
+  function panel(x: number, y: number, w: number, h: number, detail: boolean) {
+    const extentPoints = detail
+      ? a.pts.concat(p.trees.map(xy))
+      : a.pts.concat(refs.filter((r) => r.subject).flatMap((r) => r.utm));
+    const [l, b, r, t] = extent(extentPoints),
+      cx = (l + r) / 2,
+      cy = (b + t) / 2;
+    const minimum = Math.max(
+      1,
+      Math.ceil(
+        ((Math.max((r - l) / (w - 35), (t - b) / (h - 44)) * 1000) / ratio) *
+          (detail ? 1.04 : refs.some((r) => r.subject) ? 1.22 : 2.35),
+      ),
+    );
+    const increment = 10 ** Math.max(0, Math.floor(Math.log10(minimum)) - 1);
+    const scale = Math.ceil(minimum / increment) * increment;
+    const unit = 1000 / (scale * ratio);
+    const pt = ([e, n]: number[]) => [
+      x + w / 2 + (e - cx) * unit,
+      y + h / 2 + 1 - (n - cy) * unit,
+    ];
+    box(x, y, w, h, paper);
+    heading(
+      x,
+      y,
+      w,
+      detail
+        ? "02   /   ÁREA DE REGISTRO Y CENSO"
+        : "01   /   UBICACIÓN DEL PREDIO",
+      "1 : " + scale.toLocaleString("es-PE"),
+    );
+    clip(x + 0.25, y + 9.2, w - 0.5, h - 20);
+    for (const ref of refs) {
+      const path = ref.utm.map(pt);
+      if (ref.parcel)
+        line(
+          path,
+          ref.subject ? "#5b6974" : "#929f9d",
+          ref.subject ? 0.65 : 0.25,
+          ref.subject ? "#d8dedf" : "#f7f6f0",
+        );
+      else if (path.length === 1) dot(path[0][0], path[0][1], 1.3, "#a74d38");
+      else line(path, "#bd8952", 0.58);
+      const [u, v, z, q] = extent(path);
+      if (!ref.subject)
+        text(ref.name, (u + z) / 2 + 1, (v + q) / 2 - 1, 2.1, 25, muted);
+    }
+    const step = nice(24 / unit);
+    c.setLineDash([1, 0.7]);
+    for (let j = -12; j <= 12; j++) {
+      const e = (Math.floor(cx / step) + j) * step,
+        n = (Math.floor(cy / step) + j) * step;
+      const [u, v] = pt([e, n]);
+      line(
+        [
+          [u, y + 9],
+          [u, y + h],
+        ],
+        "#a3bab3",
+        0.16,
       );
-      if (!found) return;
-      const shapes =
-        found.geometry.type === "Polygon"
-          ? [found.geometry.coordinates]
-          : found.geometry.coordinates;
-      const rings = (shapes as number[][][][]).map((s) => s[0]);
-      const [x, y, u, v] = extent(rings.flat()),
-        k = Math.min(54 / (u - x), (hh - 10) / (v - y));
-      const pt = ([m, n]: number[]) => [
-        R + 32 + (m - (x + u) / 2) * k,
-        top + hh / 2 + 3 - (n - (y + v) / 2) * k,
-      ];
-      rings.forEach((ring) => line(ring.map(pt), green, 0.25, "#d9eee2"));
-      const [px, py] = pt(center);
-      box(px - 1, py - 1, 2, 2, "#d65e24");
-    });
-    text(
-      "Límites referenciales · juaneladio/peru-geojson",
-      R + 2,
-      B - 3,
-      2,
-      59,
+      line(
+        [
+          [x, v],
+          [x + w, v],
+        ],
+        "#a3bab3",
+        0.16,
+      );
+      if (u > x + 13 && u < x + w - 8)
+        text(+e.toFixed(3), u - 4, y + 13, 2.2, 14, muted);
+      if (v > y + 32 && v < y + h - 13)
+        text(+n.toFixed(3), x + 1, v - 1, 2.2, 13, muted);
+    }
+    c.setLineDash([]);
+    line(
+      a.ring.map(pt),
+      detail ? green : red,
+      0.7,
+      detail ? "#a7e8af99" : "#ffad848f",
     );
-  } else {
-    const list =
-      i === 0 ? p.points.map((v) => [v.Vertice, v.Este, v.Norte]) : a.summary;
-    text(
-      i === 0
-        ? "VÉRTICE      ESTE                NORTE"
-        : "ESPECIE  /  INDIVIDUOS",
-      R + 3,
-      31,
-      3,
-      58,
+    if (detail) {
+      const taken: number[][] = [];
+      function tag(
+        s: string,
+        u: number,
+        v: number,
+        size: number,
+        priority = false,
+      ) {
+        c.font = "bold " + size + "px Arial";
+        const len = Math.min(17, c.measureText(s).width) + 0.8;
+        for (const [du, dv] of [
+          [2, -1],
+          [2, 3],
+          [-len - 2, -1],
+          [-len - 2, 3],
+          [0, -3],
+          [0, 5],
+          [3, -4],
+          [-len, -4],
+        ]) {
+          const X = u + du,
+            Y = v + dv;
+          if (X < x + 1 || X + len > x + w - 1 || Y < y + 13 || Y > y + h - 12)
+            continue;
+          if (
+            taken.some(
+              ([l, t, r, b]) => X < r && X + len > l && Y > t && Y - size < b,
+            )
+          )
+            continue;
+          taken.push([X, Y - size - 0.25, X + len, Y + 0.4]);
+          c.fillStyle = "#ffffffda";
+          c.fillRect(X, Y - size, len, size + 0.35);
+          bold(s, X + 0.35, Y - 0.2, size, len - 0.7);
+          return;
+        }
+        if (priority) bold(s, u + 1, v - 1, size, 16);
+        else hidden++;
+      }
+      p.points.forEach((v) => {
+        const [u, w] = pt(xy(v));
+        tag(v.Vertice, u, w, 2.65, true);
+      });
+      const out = new Set(a.outside);
+      p.trees.forEach((v) => {
+        const [u, w] = pt(xy(v));
+        tag(v.Código, u, w, 2.05);
+      });
+      p.trees.forEach((v) => {
+        const [u, w] = pt(xy(v));
+        dot(
+          u,
+          w,
+          1.02,
+          color(a.species.indexOf(v["Nombre común"])),
+          out.has(v) ? red : "white",
+        );
+        if (out.has(v) || v.originalE) {
+          c.beginPath();
+          c.arc(u, w, 1.55, 0, Math.PI * 2);
+          c.strokeStyle = out.has(v) ? red : dark;
+          c.lineWidth = 0.36;
+          c.stroke();
+        }
+      });
+      p.points.forEach((v) => {
+        const [u, w] = pt(xy(v));
+        box(u - 1.05, w - 1.05, 2.1, 2.1, gold);
+      });
+    } else {
+      const [u, v] = pt(centroid);
+      dot(u, v, 1.1, dark);
+      const tx = x + w * 0.5,
+        ty = y + h - 23;
+      line(
+        [
+          [u, v],
+          [tx, ty],
+        ],
+        dark,
+        0.25,
+      );
+      box(tx - 24, ty - 3.5, 48, 7, "#fff8d9");
+      bold("PLANTACIÓN  ·  " + a.ha + " ha", tx - 22, ty + 1, 2.6, 44);
+    }
+    const [lng, lat] = ll([cx, cy], p.zone),
+      [e, n] = proj4("EPSG:4326", crs(p.zone), [lng, lat + 0.001]);
+    c.save();
+    c.translate(x + 10, y + 24);
+    c.rotate(Math.atan2(e - cx, n - cy));
+    bold("N", -1.55, -6.7, 4, 4);
+    line(
+      [
+        [0, -5],
+        [-3, 6],
+        [0, 3],
+        [3, 6],
+        [0, -5],
+      ],
+      dark,
+      0.3,
+      dark,
     );
-    const cols = Math.ceil(list.length / Math.floor((mh - 24) / 4)) || 1,
-      per = Math.ceil(list.length / cols),
-      w = 60 / cols;
-    list.forEach(([s, x, y], j) => {
-      const left = R + 2 + Math.floor(j / per) * w,
-        top = 37 + (j % per) * 4;
-      if (i === 2) box(left, top - 2, 2, 2, color(j));
-      text(s, left + (i ? 3 : 0), top, 2.6, w * (i ? 0.62 : 0.22));
-      text(x, left + w * (i ? 0.76 : 0.24), top, 2.6, w * (i ? 0.22 : 0.34));
-      if (!i) text(y, left + w * 0.61, top, 2.6, w * 0.38);
-    });
+    line(
+      [
+        [0, -4],
+        [0, 3],
+        [2.5, 5],
+        [0, -4],
+      ],
+      dark,
+      0.16,
+      "white",
+    );
+    c.restore();
+    c.restore();
+    const d = nice(16 / unit),
+      length = d * unit;
+    const Y = y + h - 7;
+    box(x + 4, Y, length / 2, 1.6, dark);
+    box(x + 4 + length / 2, Y, length / 2, 1.6);
+    text("0", x + 4, Y + 4.8, 2.3, 6);
+    text(+d.toFixed(4) + " m", x + length, Y + 4.8, 2.3, 16);
     text(
-      i ? "Total de árboles: " + p.trees.length : "Coordenadas en metros",
-      R + 3,
-      B - 6,
-      3,
-      56,
+      detail
+        ? "■ Vértices   /   ● Árboles   /   Verde: plantación   /   Aro oscuro: ajuste   /   Aro rojo: exterior"
+        : "Rojo: plantación    /    " +
+            (refs.some((r) => r.subject) ? "Gris: predio" : "Entorno UTM"),
+      x + 61,
+      Y + 2,
+      2.6,
+      w - 66,
+      muted,
+    );
+    return scale;
+  }
+  let hidden = 0;
+  const general = panel(6, 6, contextW, contextH, false);
+  const scale = panel(rx, ry, right, detailH, true);
+  // Recuadros de referencia que parten de los límites políticos locales.
+  const hits = borders.map((g) => g.find((f) => inside(center, f as any)));
+  const rings = (g: any): number[][][] =>
+    g.geometry.type === "Polygon"
+      ? [g.geometry.coordinates[0]]
+      : g.geometry.coordinates.map((v: number[][][]) => v[0]);
+  for (let i = 0; i < 3; i++) {
+    const w = portrait ? left - contextW - gap : (left - 2 * gap) / 3,
+      h = portrait ? (contextH - 2 * gap) / 3 : height - 6 - 6 - contextH - gap;
+    const x = portrait ? 6 + contextW + gap : 6 + i * (w + gap),
+      y = portrait ? 6 + i * (h + gap) : 6 + contextH + gap;
+    box(x, y, w, h, "#edf4f6");
+    heading(x, y, w, ["PERÚ", "PROVINCIA", "DISTRITO"][i]);
+    const focus = hits[i];
+    const data = i === 0 ? borders[0] : focus ? [focus] : [];
+    if (!data.length) {
+      text("Sin cobertura", x + 3, y + 17, 2.6, w - 6);
+      continue;
+    }
+    const [l, b, r, t] = extent(data.flatMap((f) => rings(f).flat()));
+    const k = Math.min((w - 7) / (r - l), (h - 21) / (t - b));
+    const pos = ([u, v]: number[]) => [
+      x + w / 2 + (u - (l + r) / 2) * k,
+      y + h / 2 + 1 - (v - (b + t) / 2) * k,
+    ];
+    clip(x + 0.3, y + 9, w - 0.6, h - 17);
+    if (i)
+      for (const g of borders[i]) {
+        const shapes = rings(g),
+          [u, v, z, q] = extent(shapes.flat());
+        if (u > r + w / k || z < l - w / k || v > t + h / k || q < b - h / k)
+          continue;
+        shapes.forEach((poly) =>
+          line(poly.map(pos), "#97aaa4", 0.16, "#e1e8df"),
+        );
+      }
+    data.forEach((g) =>
+      rings(g).forEach((poly) =>
+        line(poly.map(pos), muted, 0.25, g === focus ? "#f5d99a" : "#dde9da"),
+      ),
+    );
+    const [u, v] = pos(center);
+    dot(u, v, 1.55, red);
+    c.restore();
+    bold(
+      focus?.properties.name || "Sin cobertura",
+      x + 2,
+      y + h - 3,
+      2.65,
+      w - 4,
     );
   }
-  if (i !== 1)
-    (i ? p.trees : p.points).forEach((v) => {
-      const [x, y] = xy(v),
-        u = X(x),
-        w = Y(y);
-      c.beginPath();
-      c.arc(u, w, i ? 0.85 : 1.1, 0, Math.PI * 2);
-      c.fillStyle = i ? color(a.species.indexOf(v["Nombre común"])) : ink;
-      c.fill();
-      text(i ? v.Código : v.Vertice, u + 1.4, w - 1, i ? 2 : 2.8, 13);
+  const dy = ry + detailH + gap,
+    tw = right * 0.56;
+  function table(
+    x: number,
+    w: number,
+    title: string,
+    rows: string[][],
+    legend = false,
+  ) {
+    box(x, dy, w, dataHeight);
+    if (legend) heading(x, dy, w, title);
+    else heading(x, dy, w, "");
+    const columns = Math.max(
+      1,
+      Math.ceil(rows.length / Math.floor((dataHeight - 11) / 2.9)),
+    );
+    const count = Math.ceil(rows.length / columns),
+      cw = w / columns,
+      rh = Math.min(5, (dataHeight - 10) / Math.max(1, count));
+    const columnsX = legend ? [0.12, 0.8, 1] : [0.02, 0.24, 0.6, 1];
+    if (!legend)
+      for (let col = 0; col < columns; col++)
+        ["VÉRTICE", "ESTE (m)", "NORTE (m)"].forEach((label, j) =>
+          bold(
+            label,
+            x + col * cw + columnsX[j] * cw,
+            dy + 6,
+            3.1,
+            cw * (columnsX[j + 1] - columnsX[j]) * 0.94,
+            "white",
+          ),
+        );
+    rows.forEach((row, i) => {
+      const u = x + Math.floor(i / count) * cw,
+        v = dy + 9 + (i % count) * rh;
+      if ((i % count) % 2 === 0) {
+        c.fillStyle = "#eef4f0";
+        c.fillRect(u + 0.2, v, cw - 0.4, rh);
+      }
+      if (legend)
+        dot(u + cw * 0.06, v + rh * 0.5, Math.min(1.25, rh * 0.34), color(i));
+      row.forEach((s, j) =>
+        text(
+          s,
+          u + cw * columnsX[j],
+          v + rh * 0.74,
+          Math.min(2.8, rh * 0.72),
+          cw * (columnsX[j + 1] - columnsX[j]) * 0.96,
+        ),
+      );
     });
-  const [lon, lat] = ll([cx, cy], p.zone);
-  const [east, north] = proj4("EPSG:4326", crs(p.zone), [lon, lat + 0.001]);
-  c.save();
-  c.translate(R - 10, 39);
-  c.rotate(Math.atan2(east - cx, north - cy));
-  c.translate(10 - R, -39);
-  text("N", R - 11, 33, 3);
-  line(
-    [
-      [R - 10, 43],
-      [R - 10, 35],
-    ],
-    ink,
-    0.5,
+  }
+  table(
+    rx,
+    tw,
+    "VÉRTICES    /    ESTE    /    NORTE",
+    p.points.map((t) => [t.Vertice, ...xy(t).map((n) => n.toFixed(3))]),
   );
-  line(
-    [
-      [R - 12, 39],
-      [R - 10, 35],
-      [R - 8, 39],
-    ],
-    ink,
-    0.5,
+  table(
+    rx + tw + gap,
+    right - tw - gap,
+    "ESPECIES   ·   " +
+      p.trees.length +
+      (p.trees.length === 1 ? " ÁRBOL" : " ÁRBOLES"),
+    a.summary,
+    true,
   );
-  c.restore();
-  const sw = (step * 1000) / scale;
-  box(15, B - 7, sw / 2, 1.6, ink);
-  box(15 + sw / 2, B - 7, sw / 2, 1.6);
-  text("0", 15, B - 8, 2.4);
-  text(step + " m", 15 + sw, B - 8, 2.4, 15);
-  text("Verde: límite de plantación", R - 49, B - 5, 2.6, 46);
-  box(10, B, W - 20, 36);
-  const start = p.logo ? 37 : 14;
+  const ty = dy + dataHeight + gap;
+  box(rx, ty, right, titleH);
+  heading(
+    rx,
+    ty,
+    right,
+    "MAPA DE REGISTRO DE PLANTACIÓN",
+    "PLANO   " + String(p.profile["Número inicial"] || 1).padStart(2, "0"),
+  );
+  const a1 = rx + right * 0.39,
+    a2 = rx + right * 0.71;
+  for (const x of [a1, a2])
+    line(
+      [
+        [x, ty + 9],
+        [x, ty + titleH - 11],
+      ],
+      muted,
+      0.22,
+    );
+  function block(x: number, w: number, title: string, rows: string[]) {
+    bold(title, x + 3, ty + 15, 2.8, w - 5, green);
+    rows.forEach((s, i) =>
+      text(s, x + 3, ty + 21 + (i * (titleH - 35)) / 5, 2.85, w - 6),
+    );
+  }
+  block(rx, a1 - rx, "TITULARES Y PREDIO", [
+    p.owners.map((t) => t["Nombres y apellidos"]).join(" / "),
+    p.land.Predio || p.name,
+    [p.land.Departamento, p.land.Provincia, p.land.Distrito]
+      .filter(Boolean)
+      .join(" / "),
+    "Área: " + a.ha + " ha    ·    " + a.area.toFixed(2) + " m²",
+    "Perímetro: " + a.length.toFixed(2) + " m",
+  ]);
+  block(a1, a2 - a1, "REFERENCIA ESPACIAL", [
+    "WGS 84   /   UTM " + p.zone + "S",
+    "Centroide E: " + centroid[0].toFixed(3),
+    "Centroide N: " + centroid[1].toFixed(3),
+    "Ubicación  1 : " + general,
+    "Detalle  1 : " + scale,
+  ]);
+  block(a2, right * 0.29, "ELABORACIÓN", [
+    p.profile["Responsable técnico"] || "",
+    "CIP: " + (p.profile.CIP || "—"),
+    "Regente: " + (p.profile["Registro de regente"] || "—"),
+    p.profile.Fecha || "",
+    p.name,
+  ]);
   if (p.logo) {
     const img = new Image();
     img.src = p.logo;
     await img.decode();
-    c.drawImage(img, 13, B + 6, 21, 21);
+    c.drawImage(img, rx + right - 15, ty + 10, 12, 6);
   }
-  const left = [
-    p.name,
-    "Titular: " + p.owners.map((o) => o["Nombres y apellidos"]).join(", "),
-    "Predio: " + (p.land.Predio || ""),
-    [p.land.Departamento, p.land.Provincia, p.land.Distrito].join(" / "),
-    a.ha +
-      " ha   ·   " +
-      a.area.toFixed(2) +
-      " m²   ·   Perímetro: " +
-      a.length.toFixed(2) +
-      " m",
-  ];
-  const right = [
-    "WGS 84  /  UTM " + p.zone + "S    1:" + scale,
-    "Fecha: " + p.profile.Fecha,
-    "Responsable: " + (p.profile["Responsable técnico"] || ""),
-    "CIP: " + (p.profile.CIP || ""),
-    "Regente: " + (p.profile["Registro de regente"] || ""),
-  ];
-  left.forEach((s, j) =>
-    text(s, start, B + 6 + j * 6, j ? 3 : 4, W - 92 - start),
+  line(
+    [
+      [rx, ty + titleH - 11],
+      [rx + right, ty + titleH - 11],
+    ],
+    muted,
+    0.2,
   );
-  right.forEach((s, j) => text(s, W - 85, B + 6 + j * 6, 3, 71));
+  text(
+    "Fuente: datos del expediente · Límites referenciales: juaneladio/peru-geojson" +
+      (refs.length ? " · Referencias GeoJSON locales" : ""),
+    rx + 3,
+    ty + titleH - 7,
+    2.35,
+    right - 6,
+    muted,
+  );
+  text(
+    "Ajustados al límite: " +
+      p.trees.filter((t) => t.originalE).length +
+      "   ·   Exteriores: " +
+      a.outside.length +
+      "   ·   " +
+      (hidden
+        ? hidden + " códigos sin espacio. Consultar censo."
+        : "Imprimir al 100 % para conservar las escalas."),
+    rx + 3,
+    ty + titleH - 2.7,
+    2.45,
+    right - 6,
+    a.outside.length ? red : muted,
+  );
   pdf.addImage(canvas.toDataURL("image/jpeg", 0.96), "JPEG", 0, 0, W, H);
   return { canvas, pdf };
 }
@@ -311,10 +589,23 @@ export function references(g: any) {
     throw Error("Use GeoJSON WGS84");
   return g.features.map((f: any) => {
     const { type, coordinates } = f.geometry;
-    if (!["Point", "LineString"].includes(type))
-      throw Error("Se requieren puntos o líneas simples");
+    if (!["Point", "LineString", "Polygon"].includes(type))
+      throw Error("Se requieren puntos, líneas o polígonos simples");
     const locations: number[][] =
-      type === "Point" ? [coordinates] : coordinates;
+      type === "Point"
+        ? [coordinates]
+        : type === "Polygon"
+          ? coordinates[0]
+          : coordinates;
+    if (
+      type === "Polygon" &&
+      (locations.length < 4 ||
+        locations[0][0] !== locations.at(-1)?.[0] ||
+        locations[0][1] !== locations.at(-1)?.[1])
+    )
+      throw Error("El polígono del predio debe estar cerrado");
+    if (type === "Polygon" && coordinates.length !== 1)
+      throw Error("El predio debe ser un polígono sin huecos");
     if (
       !locations.length ||
       locations.some(
@@ -331,6 +622,8 @@ export function references(g: any) {
     return {
       name: String(f.properties?.name || f.properties?.nombre || ""),
       locations,
+      parcel: type === "Polygon",
+      subject: type === "Polygon" && f.properties?.predio === true,
     };
   });
 }

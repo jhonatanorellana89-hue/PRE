@@ -45,6 +45,7 @@ import {
 import { save, read, excel, spatial, dataURL, csv } from "./io";
 import { consolidate, report } from "./pdf";
 import { references, plan, titles } from "./plans";
+import { registro, excel01, sections, checks } from "./registro";
 import "./style.css";
 const tabs = [
   "Panel principal",
@@ -840,7 +841,7 @@ function App({ initial }: { initial: Project }) {
                       Excel
                     </button>
                     {tree && (
-                      <button onClick={() => report(p, true).save("censo.pdf")}>
+                      <button onClick={() => report(p).save("censo.pdf")}>
                         PDF
                       </button>
                     )}
@@ -1002,15 +1003,124 @@ function App({ initial }: { initial: Project }) {
             <section>
               <h2>Revisión del expediente</h2>
               <p>
-                Formato provisional · Censo · Perímetro · Ubicación ·
-                Distribución · Sustento · DNI
+                Formato N.º 01 · Censo · Perímetro · Ubicación · Distribución ·
+                Sustento · DNI
               </p>
-              <button
-                onClick={() => report(p).save("registro-provisional.pdf")}
-              >
-                <FileText />
-                Registro provisional
-              </button>
+              <h3>Formato N.º 01</h3>
+              <p>
+                Revisa los datos importados del expediente. Completa los campos
+                que correspondan y marca únicamente los anexos que adjuntas.
+              </p>
+              <div className="bar">
+                <label>
+                  Trámite
+                  <select
+                    value={p.form01?.Trámite || "Inscripción"}
+                    onChange={(e) =>
+                      patch({
+                        form01: { ...p.form01, Trámite: e.target.value },
+                      })
+                    }
+                  >
+                    <option>Inscripción</option>
+                    <option>Actualización</option>
+                  </select>
+                </label>
+                <label>
+                  Título habilitante
+                  <select
+                    value={p.form01?.Título || ""}
+                    onChange={(e) =>
+                      patch({ form01: { ...p.form01, Título: e.target.value } })
+                    }
+                  >
+                    <option value="">Sin marcar</option>
+                    <option>Cesión</option>
+                    <option>Concesión</option>
+                  </select>
+                </label>
+              </div>
+              {p.form01?.Trámite === "Actualización" && (
+                <Form
+                  row={p.form01}
+                  names={["Código"]}
+                  change={(form01) => patch({ form01 })}
+                />
+              )}
+              {sections.map(([name, ...names]) => (
+                <details key={name}>
+                  <summary>{name}</summary>
+                  <Form
+                    names={names}
+                    row={p.form01 || {}}
+                    change={(form01) => patch({ form01 })}
+                  />
+                </details>
+              ))}
+              <details>
+                <summary>Información adjunta</summary>
+                {checks.map((k) => (
+                  <label className="bar" key={k}>
+                    <input
+                      style={{ width: "auto" }}
+                      type="checkbox"
+                      checked={!!p.form01?.[k]}
+                      onChange={(e) =>
+                        patch({
+                          form01: {
+                            ...p.form01,
+                            [k]: e.target.checked ? "X" : "",
+                          },
+                        })
+                      }
+                    />
+                    {k}
+                  </label>
+                ))}
+              </details>
+              <p>
+                El inventario del formato usa altura comercial, diámetro en
+                metros y el factor configurado. Prevalece el volumen manual.
+              </p>
+              <div className="bar">
+                <button
+                  onClick={() =>
+                    run(async () =>
+                      show(
+                        new Blob(
+                          [new Uint8Array(await (await registro(p)).save())],
+                          { type: "application/pdf" },
+                        ),
+                      ),
+                    )
+                  }
+                >
+                  Ver formato
+                </button>
+                <button
+                  onClick={() =>
+                    run(async () =>
+                      save(
+                        new Blob(
+                          [new Uint8Array(await (await registro(p)).save())],
+                          { type: "application/pdf" },
+                        ),
+                        "Formato-01.pdf",
+                      ),
+                    )
+                  }
+                >
+                  Formato 01 PDF
+                </button>
+                <button
+                  onClick={() =>
+                    run(async () => save(await excel01(p), "Formato-01.xlsx"))
+                  }
+                >
+                  Formato 01 Excel
+                </button>
+              </div>
+              <h3>Validación del expediente</h3>
               {warning}
               {issues.length ? (
                 <ul>

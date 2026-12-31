@@ -32,6 +32,8 @@ try {
       id: "prueba",
       "Nombres y apellidos": "Titular ficticio",
       DNI: "00000000",
+      Condición: "Propietario",
+      Domicilio: "Domicilio ficticio",
     },
   ];
   p.land = {
@@ -48,6 +50,12 @@ try {
     Individuos: "1",
     Distanciamiento: "3",
     Finalidad: "Prueba",
+  };
+  p.form01 = {
+    "Lugar y fecha de declaración": "Lugar ficticio, enero de 2026",
+    "Partida SUNARP": "PRUEBA",
+    "Mes de instalación": "01",
+    "Mapas o croquis": "X",
   };
   p.points = [
     [500000, 8800000],
@@ -66,6 +74,9 @@ try {
       Norte: "8800050",
       Zona: "18S",
       "Nombre común": "Pino",
+      "DAP (cm)": "40",
+      "Altura comercial (m)": "10",
+      "Nombre científico": "Pinus radiata",
     },
   ];
   const doc = await PDFDocument.create();
@@ -82,9 +93,16 @@ try {
   });
   await tab.getByText("1.0000 ha", { exact: true }).waitFor();
   await click("Vista previa y PDF");
+  await fs.writeFile("/tmp/generated.xlsx", await download("Formato 01 Excel"));
+  await fs.writeFile("/tmp/generated.pdf", await download("Formato 01 PDF"));
   const out = await download("Exportar PDF foliado");
   await fs.writeFile("/tmp/test.pdf", out);
-  assert.equal((await PDFDocument.load(out)).getPageCount(), 8);
+  assert.equal((await PDFDocument.load(out)).getPageCount(), 10);
+  const sample = await PDFDocument.load(
+    await fs.readFile("/tmp/generated.pdf"),
+  );
+  assert.equal(sample.getPageCount(), 3);
+  assert(Math.abs(sample.getPage(0).getWidth() - 1122.57) < 0.01);
   await click("Información geográfica");
   const files = [];
   for (const [f, ext] of Object.entries({
@@ -120,6 +138,25 @@ try {
   await tab.reload();
   await tab.getByText("1.0000 ha", { exact: true }).waitFor();
   assert(await tab.evaluate(() => document.documentElement.scrollWidth <= 375));
+  await tab.setViewportSize({ width: 1360, height: 900 });
+  await click("Historial");
+  p.trees = Array.from({ length: 82 }, (_, i) => ({
+    ...p.trees[0],
+    Código: "A" + (i + 1),
+  }));
+  p.plant.Individuos = "82";
+  await tab
+    .locator("input[type=file]")
+    .setInputFiles({
+      name: "test.sisplan",
+      mimeType: "application/json",
+      buffer: Buffer.from(JSON.stringify(p)),
+    });
+  await tab.getByText("1.0000 ha", { exact: true }).waitFor();
+  await click("Vista previa y PDF");
+  const extra = await download("Formato 01 PDF");
+  assert.equal((await PDFDocument.load(extra)).getPageCount(), 4);
+  await fs.writeFile("/tmp/extra.pdf", extra);
   console.log(
     "OK: restauración, área, PDF, capas, IndexedDB, PWA móvil sin conexión",
   );

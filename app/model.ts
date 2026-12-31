@@ -59,6 +59,7 @@ export const blank = (config = {}) => ({
   name: "Nuevo expediente",
   zone: "18",
   owners: [] as Row[],
+  form01: {} as Row,
   land: {} as Row,
   plant: {} as Row,
   trees: [] as Row[],

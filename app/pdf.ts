@@ -1,49 +1,34 @@
+import { registro } from "./registro";
 import { jsPDF } from "jspdf";
 import { autoTable } from "jspdf-autotable";
 import { PDFDocument, degrees } from "pdf-lib";
 import { analyze, fields, errors, type Project } from "./model";
 import { rows } from "./io";
 import { plan } from "./plans";
-export function report(p: Project, census = false) {
-  const d = new jsPDF({ orientation: census ? "landscape" : "portrait" });
+export function report(p: Project) {
+  const d = new jsPDF({ orientation: "landscape" });
   const a = analyze(p);
   d.setTextColor("#154535");
   d.setFontSize(15);
-  d.text(
-    census ? "Censo forestal" : "Registro de plantación forestal · PROVISIONAL",
-    14,
-    18,
-  );
+  d.text("Censo forestal", 14, 18);
   d.setFontSize(10);
   d.text(p.name.slice(0, 85), 14, 25);
-  const groups = [...p.owners, p.land, p.plant];
+
   autoTable(d, {
     startY: 31,
     headStyles: { fillColor: "#124636" },
-    styles: { fontSize: census ? 7 : 10, cellPadding: census ? 1 : 2 },
-    head: [census ? ["N°", ...fields[3]] : ["Campo", "Información declarada"]],
-    body: census
-      ? rows(p, true).map((r, i) => [
-          String(i + 1),
-          ...fields[3].map((k) => r[k] || ""),
-        ])
-      : [
-          ...groups.flatMap((g, j) =>
-            fields[j < p.owners.length ? 0 : j - p.owners.length + 1].map(
-              (k) => [k, g[k] || ""],
-            ),
-          ),
-          ["Área", a.ha + " ha / " + a.area.toFixed(2) + " m²"],
-          ["Perímetro", a.length.toFixed(2) + " m"],
-          ["Referencia", "WGS 84 / UTM " + p.zone + "S"],
-        ],
+    styles: { fontSize: 7, cellPadding: 1 },
+    head: [["N°", ...fields[3]]],
+    body: rows(p, true).map((r, i) => [
+      String(i + 1),
+      ...fields[3].map((k) => r[k] || ""),
+    ]),
   });
-  if (census)
-    autoTable(d, {
-      head: [["Nombre común", "Individuos"]],
-      body: [...a.summary, ["Total", String(p.trees.length)]],
-      headStyles: { fillColor: "#124636" },
-    });
+  autoTable(d, {
+    head: [["Nombre común", "Individuos"]],
+    body: [...a.summary, ["Total", String(p.trees.length)]],
+    headStyles: { fillColor: "#124636" },
+  });
   return d;
 }
 export async function attachment(doc: Project["docs"][number]) {
@@ -70,10 +55,8 @@ export async function consolidate(p: Project) {
       d.addPage(page);
     }
   }
-  for (const census of [false, true])
-    await append(
-      await PDFDocument.load(report(p, census).output("arraybuffer")),
-    );
+  await append(await registro(p));
+  await append(await PDFDocument.load(report(p).output("arraybuffer")));
   for (let i = 0; i < 3; i++)
     await append(
       await PDFDocument.load((await plan(p, i)).pdf.output("arraybuffer")),

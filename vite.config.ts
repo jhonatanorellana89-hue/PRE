@@ -9,7 +9,7 @@ export default defineConfig({
       registerType: "prompt",
       workbox: {
         maximumFileSizeToCacheInBytes: 8000000,
-        globPatterns: ["**/*.{js,css,html,png,svg,webmanifest}"],
+        globPatterns: ["**/*.{js,css,html,png,svg,webmanifest,pdf,xlsx}"],
       },
       manifest: {
         name: "SISPLAN FORESTAL",
